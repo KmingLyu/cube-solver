@@ -25,6 +25,8 @@ from cube_solver.search.ida import ida_star
 from cube_solver.tables.pdb import build_distances, pack, unpack
 from tests.conftest import random_moves
 
+# 本檔多處用測試專用的 cross 解法（只做十字）
+pytestmark = pytest.mark.usefixtures("cross_preset")
 CROSS = [("e", p, SOLVE) for p in (4, 5, 6, 7)]  # DR DF DL DB
 
 
@@ -123,8 +125,11 @@ def test_stage_yaml_validation() -> None:
         parse_method("bad", {"stages": [{"name": "x"}]})
     with pytest.raises(MethodError):
         parse_method("bad", {"stages": [{"name": "x", "solve": ["UF"], "color": 1}]})
+    # 一段就是一個搜尋目標，不再支援把一段拆成小步的 groups/order
+    with pytest.raises(MethodError):
+        parse_method("bad", {"stages": [{"name": "x", "groups": [["UF"]], "order": "any"}]})
     m = load_method("cross")
-    assert m.stages[0].targets[0] == tuple(CROSS[i] for i in (1, 0, 3, 2))
+    assert m.stages[0].target == tuple(CROSS[i] for i in (1, 0, 3, 2))
 
 
 def test_generic_ida_star_small() -> None:

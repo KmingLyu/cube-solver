@@ -14,6 +14,8 @@ from cube_solver.search.moveset import parse_moveset
 from cube_solver.search.reachability import group_order, is_reachable
 from tests.conftest import random_moves
 
+# 本檔多處用測試專用的 cross 解法（只做十字）
+pytestmark = pytest.mark.usefixtures("cross_preset")
 MINE = mapping.Notation(
     name="test",
     aliases={

@@ -26,7 +26,7 @@
         <div id="input-scramble" class="input-pane">
           <textarea id="scramble" rows="2" spellcheck="false"
             placeholder="例如 R U R' F2 D（可用自訂代號，也可含 x/y/z）"></textarea>
-          <button type="button" id="random">隨機打亂</button>
+          <button type="button" id="random" class="secondary">隨機打亂</button>
         </div>
         <div id="input-facelets" class="input-pane" hidden>
           <textarea id="facelets" rows="2" spellcheck="false"
@@ -34,16 +34,18 @@
         </div>
       </div>
 
-      <div class="row">
-        <label>解法 <select id="method"></select></label>
-        <label>策略
-          <select id="strategy">
-            <option value="ida">IDA*（最佳）</option>
-            <option value="kociemba">Kociemba（快速）</option>
-          </select>
-        </label>
-        <label>記號 <select id="notation"></select></label>
-        <label>時限（秒） <input id="timeout" type="number" min="1" max="600" value="10"></label>
+      <div class="settings">
+        <label for="method">解法</label>
+        <select id="method"></select>
+
+        <label for="strategy">策略</label>
+        <select id="strategy">
+          <option value="ida">IDA*（保證最佳，較慢）</option>
+          <option value="kociemba">Kociemba（快速，不保證最佳）</option>
+        </select>
+
+        <label for="notation">記號</label>
+        <select id="notation"></select>
       </div>
 
       <details class="restrict">
@@ -83,6 +85,7 @@
         </div>
       </div>
       <p id="summary" class="summary"></p>
+      <p id="optimality" class="summary"></p>
       <ol id="stages" class="stages"></ol>
     </section>
   </main>

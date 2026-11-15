@@ -13,13 +13,20 @@ CLI、Jupyter、FastAPI 都只透過這個模組使用演算法，所以之後�
 import time
 from dataclasses import dataclass, field
 
-from cube_solver.core.cubie import CubieCube
+from cube_solver.core.cubie import CORNER_NAMES, EDGE_NAMES, CubieCube
 from cube_solver.core.facelet import to_cubie
 from cube_solver.core.moves import ALL_MOVES, Move
 from cube_solver.engine import runner
 from cube_solver.engine.pdb_builder import get_table, table_name
-from cube_solver.engine.stage import Method, list_method_ids, load_method
-from cube_solver.errors import InvalidInputError, MoveSetError, UnsolvableError
+from cube_solver.engine.stage import Method, list_method_ids
+from cube_solver.engine.stage import load_method as load_raw_method
+from cube_solver.errors import (
+    InvalidInputError,
+    MethodError,
+    MoveSetError,
+    NotationError,
+    UnsolvableError,
+)
 from cube_solver.notation import frame as frames
 from cube_solver.notation import mapping, standard
 from cube_solver.search import optimal
@@ -29,6 +36,8 @@ from cube_solver.tables import registry
 from cube_solver.tables.pdb import ProgressFn
 
 STRATEGIES = ("ida", "kociemba")
+DEFAULT_TIMEOUT_S = 60.0
+"""預設時限（秒）。分階段解法實測最慢約 30 秒，留一倍餘裕；之後優化演算法再調小。"""
 
 
 @dataclass
@@ -110,7 +119,7 @@ def solve(
     allowed_moves: str | list[str] | None = None,
     allow_rotations: bool = False,
     strategy: str = "ida",
-    timeout_s: float = 10,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
 ) -> Solution:
     """求解。
 
@@ -134,8 +143,18 @@ def solve(
     notes = None if notation == mapping.STANDARD else mapping.load(notation)
     m = load_method(method)
     parsed = parse_state(state, notes)
+    # 解法有 hold（例如白色朝下）時：使用者先整顆轉到那個拿法（lead），
+    # 引擎直接在「拿法下看到的狀態」上搜尋，解出來的面轉就是拿法下的稱呼
+    cube = parsed.cube
+    solve_frame = parsed.frame
+    search_frame = parsed.frame
+    if m.hold:
+        solve_frame = hold_frame(m)
+        search_frame = frames.IDENTITY
+        cube = to_hold_view(cube, solve_frame)
+    lead = frames.TRANSITIONS[(parsed.frame, solve_frame)]
     user_allowed = parse_moveset(allowed_moves)
-    allowed = _core_allowed(user_allowed, parsed.frame, allow_rotations)
+    allowed = _core_allowed(user_allowed, search_frame, allow_rotations)
 
     for stage in m.stages:
         if not runner.stage_moves(stage, allowed):
@@ -146,7 +165,7 @@ def solve(
         needs_full_solve
         and not allowed.is_full
         and not allow_rotations
-        and not is_reachable(parsed.cube, allowed.moves)
+        and not is_reachable(cube, allowed.moves)
     ):
         names = " ".join(str(x) for x in user_allowed.sorted())
         raise UnsolvableError(
@@ -155,16 +174,25 @@ def solve(
         )
 
     ctx = runner.SearchContext(allowed=allowed, strategy=strategy, deadline=start + timeout_s)
-    run = runner.run_method(parsed.cube, m, ctx)
+    run = runner.run_method(cube, m, ctx)
+    # 搜尋結果換回以中心塊為準的面轉，後面統一用 solve_frame 換成使用者的稱呼
+    core_stages = [
+        [Move.from_face_power(solve_frame.index(mv.face), mv.power) for mv in o.moves]
+        if m.hold
+        else o.moves
+        for o in run.stages
+    ]
 
     # 換回使用者的視角：整顆轉動模式整串一起做動態規劃，再依面轉數切回各段
     per_stage: list[list[str]]
     if allow_rotations:
-        all_moves = [mv for o in run.stages for mv in o.moves]
-        tokens = frames.with_rotations(all_moves, user_allowed.moves, parsed.frame)
+        all_moves = [mv for moves in core_stages for mv in moves]
+        tokens = lead + frames.with_rotations(all_moves, user_allowed.moves, solve_frame)
         per_stage = _split_by_face_moves(tokens, [len(o.moves) for o in run.stages])
     else:
-        per_stage = [frames.relabel(o.moves, parsed.frame) for o in run.stages]
+        per_stage = [frames.relabel(moves, solve_frame) for moves in core_stages]
+        if per_stage:
+            per_stage[0] = lead + per_stage[0]
 
     solution = Solution(
         method=m.id, complete=run.complete, scramble_standard=parsed.scramble_standard
@@ -209,8 +237,61 @@ def _split_by_face_moves(tokens: list[str], lengths: list[int]) -> list[list[str
 # ── 建表與 metadata ──────────────────────────────────────────────
 
 
+# ── 解法的拿法（hold） ───────────────────────────────────────────
+
+_FACES = "URFDLB"
+
+
+def hold_frame(m: Method) -> frames.Frame:
+    """解法 hold 對應的視角（相對於標準拿法：白上綠前）。"""
+    f = frames.IDENTITY
+    for token in m.hold:
+        try:
+            f = frames.rotate(f, token)
+        except (NotationError, KeyError, ValueError) as err:
+            raise MethodError(f"解法 {m.id}：hold 只能是 x/y/z 整顆轉動，不認得 {token}") from err
+    # 「方向」目標（orient）以 U/D、F/B 為基準；拿法必須保持這兩個軸，意義才不會變
+    if f[0] not in (0, 3) or f[2] not in (2, 5):
+        raise MethodError(f"解法 {m.id}：hold 只能用不改變上下、前後軸的轉法（x2、y2、z2）")
+    return f
+
+
+def _hold_permutation(names: tuple[str, ...], f: frames.Frame) -> list[int]:
+    """核心位置 i 的塊，在拿法下叫什麼位置（逐一換算塊名的面字母）。"""
+    result = []
+    for name in names:
+        letters = {_FACES[f[_FACES.index(ch)]] for ch in name}
+        result.append(next(j for j, n in enumerate(names) if set(n) == letters))
+    return result
+
+
+def to_hold_view(cube: CubieCube, f: frames.Frame) -> CubieCube:
+    """把方塊狀態換成「拿法下」看到的狀態：Z⁻¹ · cube · Z（Z 是整顆轉動對應的塊置換）。
+
+    換完之後，拿法下的面轉 M 作用在新狀態上，等於核心的 `f.index(M 的面)` 作用在原狀態。
+    x2、y2、z2 不改變 U/D、F/B 軸，塊名第一個字母仍落在同一個軸上，所以方向不變、只換位置。
+    這樣解法 YAML 的目標（例如底層 D-layer）可以原封不動地用，也能沿用預建的大型 PDB。
+    """
+    pc = _hold_permutation(CORNER_NAMES, f)
+    pe = _hold_permutation(EDGE_NAMES, f)
+    z = CubieCube(pc, [0] * 8, pe, [0] * 12)
+    z_inv = CubieCube(
+        [pc.index(i) for i in range(8)], [0] * 8, [pe.index(i) for i in range(12)], [0] * 12
+    )
+    return z_inv.multiply(cube).multiply(z)
+
+
+def load_method(method_id: str) -> Method:
+    """讀取解法並檢查 hold 是否合法。各段目標維持拿法下的稱呼，求解時改換方塊狀態。"""
+    m = load_raw_method(method_id)
+    if m.hold:
+        hold_frame(m)
+    return m
+
+
 def _all_methods() -> list[Method]:
-    return [load_method(mid) for mid in list_method_ids()]
+    methods = [load_method(mid) for mid in list_method_ids()]
+    return sorted(methods, key=lambda m: (m.display_order, m.id))
 
 
 def ensure_tables(progress: ProgressFn | None = None) -> None:
@@ -245,6 +326,11 @@ def tables_ready() -> bool:
 def notation_names() -> list[str]:
     """可選的記號：standard 加上自訂代號 preset。"""
     return [mapping.STANDARD, *mapping.list_notations()]
+
+
+def optimal_method_ids() -> list[str]:
+    """可證明最短的解法 id：只有一段，且那段是整顆復原（`solve: all`）。"""
+    return [m.id for m in _all_methods() if len(m.stages) == 1 and m.stages[0].solve_all]
 
 
 def method_infos() -> list[dict[str, object]]:

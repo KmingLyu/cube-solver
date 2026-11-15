@@ -7,6 +7,8 @@ const DISPLAY_KEY = "cube-solver.display";
 
 let lastSolution = null; // 最近一次的求解結果
 let inputMode = "scramble";
+const methodNames = new Map(); // 解法 id → 顯示名稱
+let optimalMethods = new Set(); // 可證明最短的解法 id
 
 // ── 載入 cubing.js ──────────────────────────────────────────────
 
@@ -24,7 +26,17 @@ try {
 
 const FACES = ["U", "R", "F", "D", "L", "B"];
 
+// twisty-player 的 color-scheme 預設 "auto" 實際上一律當淺色，控制列在深色頁面上會看不清楚，
+// 所以自己跟著系統主題切換
+function syncPlayerColorScheme() {
+  const dark = window.matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => player.setAttribute("color-scheme", dark.matches ? "dark" : "light");
+  apply();
+  dark.addEventListener("change", apply);
+}
+
 async function init() {
+  syncPlayerColorScheme();
   buildFaceCheckboxes();
   restoreDisplayMode();
   bindEvents();
@@ -34,7 +46,12 @@ async function init() {
 async function loadMeta() {
   try {
     const meta = await (await fetch("meta")).json();
-    fillSelect($("method"), meta.methods.map((m) => [m.id, `${m.name}（${m.stages.join(" → ")}）`]));
+    for (const m of meta.methods) methodNames.set(m.id, m.name);
+    optimalMethods = new Set(meta.optimal_methods ?? []);
+    // 只有一段且段名與解法同名時（如「最佳解」），不必再括號重複一次
+    const methodLabel = (m) =>
+      m.stages.length === 1 && m.stages[0] === m.name ? m.name : `${m.name}（${m.stages.join(" → ")}）`;
+    fillSelect($("method"), meta.methods.map((m) => [m.id, methodLabel(m)]));
     fillSelect($("notation"), meta.notations.map((n) => [n, n === "standard" ? "標準記號" : n]));
     $("method").value = meta.methods.some((m) => m.id === "cfop") ? "cfop" : meta.methods[0]?.id;
     const badge = $("tables-status");
@@ -175,7 +192,6 @@ async function solve() {
     notation: $("notation").value,
     allowed_moves: allowedMoves(),
     allow_rotations: $("allow-rotations").checked,
-    timeout_s: Number($("timeout").value) || 10,
   };
   if (inputMode === "scramble") body.scramble = $("scramble").value;
   else body.facelets = $("facelets").value;
@@ -225,8 +241,10 @@ function renderStages() {
   if (!sol) return;
   const mode = displayMode();
   const rot = sol.rotations ? `，整顆轉動 ${sol.rotations} 次` : "";
-  const opt = sol.optimal ? "，保證最佳" : "";
-  $("summary").textContent = `${sol.method}：共 ${sol.total_length} 步（HTM${rot}${opt}），${sol.elapsed_ms} ms`;
+  const name = methodNames.get(sol.method) ?? sol.method;
+  const seconds = (sol.elapsed_ms / 1000).toFixed(sol.elapsed_ms < 10000 ? 2 : 1);
+  $("summary").textContent = `${name}：共 ${sol.total_length} 步（HTM${rot}），耗時 ${seconds} 秒`;
+  $("optimality").textContent = optimalityNote(sol);
   $("stages").replaceChildren(
     ...sol.stages.map((stage) => {
       const li = document.createElement("li");
@@ -247,6 +265,14 @@ function renderStages() {
   );
 }
 
+// 說明這個解是否保證最短；只對「可證明最短」的解法顯示
+function optimalityNote(sol) {
+  if (!optimalMethods.has(sol.method)) return "";
+  if (sol.optimal) return "已證明是最短解。";
+  if (sol.input.strategy === "kociemba") return "Kociemba 求的是快速的短解，不保證最短。";
+  return "時限內沒能證明這是最短解：回傳的是 Kociemba 找到的解（≤ 20 步），最短解可能更短。";
+}
+
 // 把一段標準記號字串切成 token 數（每個 token 在 twisty-player 裡是一步）
 const countTokens = (text) => (text.trim() ? text.trim().split(/\s+/).length : 0);
 
@@ -258,7 +284,10 @@ function loadIntoPlayer() {
   if (sol.scramble_standard != null) {
     setup = sol.scramble_standard;
   } else if (algModule) {
-    setup = new algModule.Alg(solutionText).invert().toString();
+    // 起點要是標準拿法（白上綠前）。解法可能含整顆轉動（例如白色朝下的 z2），
+    // 單純反轉會讓起點也是轉過的拿法，所以前面再補上解法的淨整顆轉動
+    const rotations = solutionText.split(/\s+/).filter((t) => /^[xyz]/.test(t)).join(" ");
+    setup = new algModule.Alg(`${rotations} ${new algModule.Alg(solutionText).invert()}`).toString();
   } else {
     setup = "";
   }

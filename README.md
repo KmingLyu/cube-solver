@@ -75,7 +75,7 @@ for stage in sol.stages:
 
 api.solve("R U R' U'", "optimal")  # 最佳解
 api.solve("R U F2 D", "optimal", strategy="kociemba")  # 二階段法
-api.solve("Sx Sx", "cross", notation="mine")  # 自訂代號
+api.solve("Sx Sx", "cfop", notation="mine")  # 自訂代號
 api.solve("R U R' U R U2 R'", "optimal", allowed_moves="<R,U>")
 api.solve("R U F2 D B", "cfop", allowed_moves="<U,R,F,L>", allow_rotations=True)
 ```
@@ -90,8 +90,7 @@ stages:
   - name: 十字
     solve: [DF, DR, DB, DL]
   - name: 前兩層
-    groups: [[DFR, FR], [DRB, BR], [DBL, BL], [DLF, FL]]
-    order: any            # 每一步多完成一組，順序不限
+    solve: [DFR, FR, DRB, BR, DBL, BL, DLF, FL]
   - name: 頂層方向
     orient: [U-layer]
   - name: 完成
@@ -99,6 +98,9 @@ stages:
 ```
 
 塊名用位置表示（`UFR`、`DF`…），層名 `U-layer`、`E-layer` 等是塊清單的簡寫。
+每一段是一個搜尋目標，引擎一次搜出整段的最短解；想要更細的步驟就多寫幾段。
+解法層級可加 `hold: z2`（先整顆轉 z2，白色朝下、綠色在前，塊名以轉完後的拿法稱呼）與 `display_order`（選單排序）。
+內建的 LBL、CFOP、Roux 都以白色為底。
 新增解法後重新啟動一次，讓它建立需要的表。
 
 **自訂代號**放在 `src/cube_solver/notation/presets/*.yaml`（目前是範例 `mine.yaml`，請改成自己的習慣），
@@ -122,6 +124,8 @@ aliases:
 curl -X POST localhost:8000/solve -H 'content-type: application/json' \
   -d '{"scramble": "R U R'"'"' F2 D", "method": "cfop"}'
 ```
+
+時限不在 UI 上設定，預設 60 秒（`timeout_s` 仍可在 API 或 `api.solve()` 指定）。
 
 狀態碼：200 成功（超時但有部分結果時 `optimal: false` 或 `complete: false`）、408 超時且無解、
 422 輸入不合法（`detail` 說明原因；代號錯誤時 `detail.token` 指出是哪一個）、503 表尚未建立。

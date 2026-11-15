@@ -28,6 +28,9 @@
 
 * { box-sizing: border-box; }
 
+/* 讓 hidden 屬性壓過 display: flex 等設定 */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif;
@@ -71,10 +74,10 @@ main {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 14px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
 }
 
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -104,16 +107,29 @@ button.primary {
   color: var(--accent-fg);
   border-color: var(--accent);
   font-weight: 600;
-  padding: 8px;
+  padding: 10px;
 }
 
-.tabs { display: flex; gap: 4px; margin-bottom: 6px; }
-.tab { border-radius: 6px 6px 0 0; }
+.field { display: flex; flex-direction: column; gap: 10px; }
+.tabs { display: flex; gap: 4px; }
 .tab.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-.input-pane { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.input-pane { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+button.secondary { padding: 5px 14px; }
+
+/* 設定區：標籤一欄、控制項一欄，左右對齊 */
+.settings {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px 14px;
+  align-items: center;
+}
+.settings select { width: 100%; max-width: 22em; }
+.settings > label { color: var(--muted); }
+
 
 .restrict summary { cursor: pointer; color: var(--muted); }
-.restrict[open] { display: flex; flex-direction: column; gap: 8px; }
+.restrict[open] { display: flex; flex-direction: column; gap: 10px; }
+.restrict[open] summary { margin-bottom: 2px; }
 #allowed-text { flex: 1; }
 
 .message { margin: 0; min-height: 1.4em; color: var(--muted); }

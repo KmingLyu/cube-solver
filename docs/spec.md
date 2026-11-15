@@ -47,8 +47,10 @@
 
 每個解法是一份 stage 清單，每一段用 IDA\* 找該段最佳解。
 
+- 一段就是一個搜尋目標：一次搜出達成整段目標的最短轉法，不得把一段再拆成小步分別搜尋（各小步最短、接起來不是整段最短，交界還會出現 `R R'` 這類互相抵銷的轉法）
+
 - 程式不知道自己在跑哪一種解法：層先法、CFOP、Roux、自訂的任意中間狀態，都是同一種格式的 YAML preset，只描述要依序達成哪些狀態
-- 內建 preset：`lbl`、`cfop`、`roux`、`optimal`（單一階段 `solve: all`），另有示範用的 `cross`（只做十字）
+- 內建 preset：`lbl`、`cfop`、`roux`、`optimal`（單一階段 `solve: all`）
 - 新增或修改解法只改 YAML，不改任何程式碼
 - 每段結束時，該段及前面所有段的目標都成立
 - 回傳每段的名稱、轉法、步數
@@ -213,6 +215,16 @@ cube-solver/
 - `methods/presets/`：`lbl.yaml`、`cfop.yaml`、`roux.yaml`、`optimal.yaml`
 - `solve: all` 的階段可以改用預建的 Korf 大型 PDB（`strategy: ida`）或 Kociemba（`strategy: kociemba`）
 
+解法層級的欄位（與 `stages` 同層）：
+
+| 欄位 | 說明 |
+| --- | --- |
+| `name` | 解法名稱，顯示用 |
+| `hold` | 開始解之前的整顆轉動，例如 `z2`（白色朝下、綠色在前）；以下各段的塊名與 `moves` 都以轉完後的拿法稱呼。只能用不改變上下、前後軸的 `x2`、`y2`、`z2`，否則 `orient` 的意義會變。輸出的解法第一段以這個轉動開頭 |
+| `display_order` | 前端選單排序，小的在前 |
+
+內建解法的選單順序：最佳解、LBL、CFOP、Roux；LBL、CFOP、Roux 都以白色為底（`hold: z2`）。
+
 Stage 欄位：
 
 | 欄位 | 說明 |
@@ -220,7 +232,6 @@ Stage 欄位：
 | `name` | 階段名稱，顯示用 |
 | `solve` | 塊清單或 `all`：位置與方向都要對 |
 | `orient` | 塊清單或層名：只要方向對 |
-| `groups` + `order` | 多組塊；`order: any` 時每一步多完成一組，順序不限；`order: fixed`（預設）依序完成。不可與 `solve`/`orient` 並用 |
 | `moves` | 該段允許的轉法，選填，預設全部 |
 
 塊名用位置表示：角塊 `UFR`、`DFR`…，邊塊 `UF`、`FR`…；`U-layer` 這類層名是塊清單的簡寫。
@@ -231,8 +242,7 @@ stages:
   - name: Cross
     solve: [DF, DR, DB, DL]
   - name: F2L
-    groups: [[DFR, FR], [DRB, BR], [DBL, BL], [DLF, FL]]
-    order: any
+    solve: [DFR, FR, DRB, BR, DBL, BL, DLF, FL]
   - name: OLL
     orient: [U-layer]
   - name: PLL
@@ -243,7 +253,7 @@ Roux 在支援 M 轉之前，LSE 不設 `moves` 限制。
 
 ### api.py（核心唯一入口）
 
-`solve(state, method, notation="standard", allowed_moves=None, allow_rotations=False, strategy="ida", timeout_s=10) -> Solution`
+`solve(state, method, notation="standard", allowed_moves=None, allow_rotations=False, strategy="ida", timeout_s=60) -> Solution`
 
 - `Solution`：`method`、`stages: list[StageResult]`、`total_length`、`rotations`、`elapsed_ms`、`optimal: bool`、`complete: bool`、`scramble_standard: str | None`
     - `optimal`：整個解保證為整體最佳（只有單一 `solve: all` 階段且完整搜尋時為 true）
@@ -271,11 +281,15 @@ API 只有兩支，其餘路徑都是靜態前端。
 ```json
 {
   "methods": [{"id": "cfop", "name": "CFOP", "stages": ["Cross", "F2L", "OLL", "PLL"]}],
+  "optimal_methods": ["optimal"],
   "notations": ["standard", "mine"],
   "moves": ["U", "U2", "U'", "..."],
   "tables_ready": true
 }
 ```
+
+`optimal_methods`：只有一段且為 `solve: all` 的解法 id，這類解法的 `optimal` 才有「已證明最短」的意義；
+前端據此在超時時說明「回傳的是 Kociemba 的解，未證明最短」。
 
 ### POST /solve
 
@@ -290,7 +304,7 @@ API 只有兩支，其餘路徑都是靜態前端。
   "notation": "standard",
   "allowed_moves": "<R,U,F>",
   "allow_rotations": false,
-  "timeout_s": 10
+  "timeout_s": 60
 }
 ```
 
@@ -371,7 +385,7 @@ API 只有兩支，其餘路徑都是靜態前端。
 | --- | --- | --- | --- |
 | M1 骨架 | uv 專案、`start.bat`、FastAPI、靜態頁面 | NFR-2、NFR-5 | 乾淨的 Windows 雙擊 `start.bat`，瀏覽器出現一顆可旋轉的靜止 3D 方塊；cubing.js 網址鎖定版本號 |
 | M2 core | `CubieCube`、轉法、facelet、合法性、標準記號 | FR-7 | 任意打亂加上其反序會回到復原；每個基本轉法套 4 次會回到原狀；facelet 來回轉換一致 |
-| M3 第一個 stage | 通用階段引擎（自動座標、PDB）、IDA\*、用 YAML 定義 Cross、`/solve`、前端播放 | FR-3、FR-6 | 隨機打亂的 Cross 解 ≤ 8 步且為該段最佳；畫面上播放後十字完成 |
+| M3 第一個 stage | 通用階段引擎（自動座標、PDB）、IDA\*、用 YAML 定義 Cross、`/solve`、前端播放 | FR-3、FR-6 | 隨機打亂的 Cross 解 ≤ 8 步且為該段最佳；畫面上播放後十字完成（Cross 只做為測試用 preset，放在 `tests/presets/`，不出現在產品的解法清單） |
 | M4 代號與限定 | notation mapping、MoveSet、reachability、frame | FR-4、FR-5 | 自訂代號來回轉換一致；限定 `<R,U>` 時解法只含 R/U；不可解狀態在 1 秒內回 422；禁用 B、D 且允許整顆轉動時，解法不含 B、D，且在 cubing.js 播放後復原 |
 | M5 分階段解法 | lbl、cfop、roux 三份 YAML preset；分段時間軸 | FR-3、FR-6 | 只新增 YAML、不改程式；100 個隨機打亂全部解開，每段結束時該段與前段目標成立 |
 | M6 Kociemba | 二階段法、表的自動建立 | FR-2 | 100 個隨機打亂平均 < 1 秒、步數 ≤ 24 |
@@ -406,6 +420,17 @@ API 只有兩支，其餘路徑都是靜態前端。
 - `engine/`、`search/`、`core/` 中不得出現任何解法名稱（如 cfop、roux），也不得有針對特定解法的分支；解法只存在於 YAML preset
 
 ## 10. 待確認事項
+
+**時限**：UI 不提供設定；`solve()` 與 `/solve` 的預設為 60 秒（`api.DEFAULT_TIMEOUT_S`）。
+CFOP 的 F2L 整段搜尋實測最慢約 29 秒，60 秒留一倍餘裕。最佳解（Korf）對隨機狀態常無法在 60 秒內證明最短，此時回傳 Kociemba 的解並標記 `optimal: false`。
+
+**之後可優化（暫不做，記錄備查）**：
+
+- [ ] F2L 這類大目標的 heuristic 太弱：十字完成後 PDB 估 6～8 步、實際 13～15 步，IDA* 要多搜 6～7 層。可行方向：
+  - 自動切分時依「角塊 + 對應邊塊」配對分組（目前會把 DFR 與 FR 拆到不同表）
+  - 針對大目標放寬 `COMPONENT_SIZE_CAP`，建更大、更準的表（代價：建表時間與硬碟空間）
+  - 加入 additive / 對稱 PDB 等更強的 heuristic
+- [ ] 優化後重新量測 100 個隨機狀態的最慢耗時，把預設時限調回較小的值
 
 **已決定**：套件除本文件列出者外，另用 pyyaml（讀 YAML preset）與 httpx（僅測試）。本版不支援中間層（M/E/S、寬層轉），以免修改核心定義。支援整顆轉動（x/y/z），全部在 notation 層處理，核心仍只有 18 種面轉。自訂代號與標準記號的顯示在 UI 切換。cubing.js 用 CDN 並鎖定版本，離線需求由選配的 vendor 指令處理。
 

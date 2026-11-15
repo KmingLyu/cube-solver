@@ -34,7 +34,7 @@ class SolveRequest(BaseModel):
     notation: str = "standard"
     allowed_moves: str | list[str] | None = None
     allow_rotations: bool = False
-    timeout_s: float = Field(default=10, gt=0, le=600)
+    timeout_s: float = Field(default=api.DEFAULT_TIMEOUT_S, gt=0, le=600)
 
 
 def create_app() -> FastAPI:
@@ -63,6 +63,7 @@ def create_app() -> FastAPI:
         """回傳前端下拉選單需要的資料。"""
         return {
             "methods": api.method_infos(),
+            "optimal_methods": api.optimal_method_ids(),
             "notations": api.notation_names(),
             "moves": MOVE_NAMES,
             "tables_ready": api.tables_ready(),

@@ -9,8 +9,7 @@ stages:
   - name: 底層十字
     solve: [DF, DR, DB, DL]
   - name: 底層角塊
-    groups: [[DFR], [DRB], [DBL], [DLF]]
-    order: any
+    solve: [DFR, DRB, DBL, DLF]
   - name: 頂層方向
     orient: [U-layer]
   - name: 完成
@@ -18,6 +17,7 @@ stages:
 ```
 
 塊名用位置表示，字母順序不拘（`UFR` 與 `URF` 相同）；`U-layer` 這類層名是塊清單的簡寫。
+每一段就是一個搜尋目標：引擎一次搜出達成整段目標的最短轉法，不會把一段再拆成小步。
 """
 
 from dataclasses import dataclass
@@ -43,26 +43,35 @@ class Stage:
 
     Attributes:
         name: 顯示名稱。
-        targets: 依序要完成的各組目標；一般階段只有一組，`groups` 階段有多組。
-        order_any: 各組可依任意順序完成（每一步多完成一組）。
+        target: 本段要達成的目標（塊與要求）。
         solve_all: 整顆復原（可改用 Korf 大型 PDB 或 Kociemba）。
         moves: 該段允許的轉法；None 表示全部。
     """
 
     name: str
-    targets: tuple[tuple[TargetItem, ...], ...]
-    order_any: bool = False
+    target: tuple[TargetItem, ...]
     solve_all: bool = False
     moves: frozenset[Move] | None = None
 
 
 @dataclass(frozen=True)
 class Method:
-    """一份解法 preset。"""
+    """一份解法 preset。
+
+    Attributes:
+        id: preset 檔名（不含 .yaml）。
+        name: 顯示名稱。
+        stages: 依序執行的各段。
+        hold: 開始解之前的整顆轉動 token（例如 `("z2",)` 表示白色朝下）；
+            各段的塊名與 `moves` 都以轉完之後的拿法稱呼。換算由 api 層（記號層）負責。
+        display_order: 前端選單的排序，小的在前。
+    """
 
     id: str
     name: str
     stages: tuple[Stage, ...]
+    hold: tuple[str, ...] = ()
+    display_order: int = 1000
 
 
 def _letters_key(name: str) -> frozenset[str]:
@@ -120,7 +129,7 @@ def parse_stage(data: dict[str, Any], index: int) -> Stage:
         raise MethodError(f"第 {index + 1} 段缺少 name")
     name = str(data["name"])
     where = f"階段 {name}"
-    known = {"name", "solve", "orient", "groups", "order", "moves"}
+    known = {"name", "solve", "orient", "moves"}
     unknown = set(data) - known
     if unknown:
         raise MethodError(f"{where}：不認得的欄位 {', '.join(sorted(unknown))}")
@@ -132,26 +141,14 @@ def parse_stage(data: dict[str, Any], index: int) -> Stage:
 
         moves = parse_moveset(data["moves"]).moves
 
-    if "groups" in data:
-        if "solve" in data or "orient" in data:
-            raise MethodError(f"{where}：groups 不能與 solve/orient 同時使用")
-        groups = data["groups"]
-        if not isinstance(groups, list) or not groups:
-            raise MethodError(f"{where}：groups 必須是非空的串列")
-        order = data.get("order", "fixed")
-        if order not in ("any", "fixed"):
-            raise MethodError(f"{where}：order 只能是 any 或 fixed")
-        targets = tuple(_items(parse_pieces(g, where), SOLVE) for g in groups)
-        return Stage(name=name, targets=targets, order_any=order == "any", moves=moves)
-
     solve = parse_pieces(data["solve"], where) if "solve" in data else []
     orient = parse_pieces(data["orient"], where) if "orient" in data else []
     if not solve and not orient:
-        raise MethodError(f"{where}：至少要有 solve、orient 或 groups 其中之一")
+        raise MethodError(f"{where}：至少要有 solve 或 orient 其中之一")
     solve_all = len(solve) == 20
     orient = [p for p in orient if p not in solve]
     target = _items(solve, SOLVE) + _items(orient, ORIENT)
-    return Stage(name=name, targets=(target,), solve_all=solve_all, moves=moves)
+    return Stage(name=name, target=target, solve_all=solve_all, moves=moves)
 
 
 def parse_method(method_id: str, data: Any) -> Method:
@@ -161,7 +158,19 @@ def parse_method(method_id: str, data: Any) -> Method:
     stages = tuple(parse_stage(s, i) for i, s in enumerate(data["stages"]))
     if not stages:
         raise MethodError(f"解法 {method_id}：stages 不能是空的")
-    return Method(id=method_id, name=str(data.get("name", method_id)), stages=stages)
+    hold = data.get("hold") or ""
+    if not isinstance(hold, str):
+        raise MethodError(f"解法 {method_id}：hold 必須是字串，例如 z2")
+    order = data.get("display_order", 1000)
+    if not isinstance(order, int):
+        raise MethodError(f"解法 {method_id}：display_order 必須是整數")
+    return Method(
+        id=method_id,
+        name=str(data.get("name", method_id)),
+        stages=stages,
+        hold=tuple(hold.split()),
+        display_order=order,
+    )
 
 
 def list_method_ids() -> list[str]:

@@ -1,0 +1,5 @@
+# 測試專用：只做底層十字的單段解法。不隨產品出貨，由 conftest 的 cross_preset fixture 掛上。
+name: Cross
+stages:
+  - name: Cross
+    solve: [DF, DR, DB, DL]

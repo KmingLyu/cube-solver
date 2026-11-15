@@ -2,14 +2,12 @@
 
 每段的目標是「累積」的：本段 + 前面所有段。所以每段結束時，前面完成的東西都還在。
 
-`order: any` 的階段每一步多完成一組、順序不限：把每一組都當成一個「選項」，
-IDA* 的目標是「任一選項成立」，heuristic 取各選項的最小值。
+每一段只跑一次 IDA*，直接搜出達成整段目標的最短轉法；不會把一段再拆成小步，
+否則各小步各自最短、接起來卻不是整段最短（交界還會出現 `R R'` 這種互相抵銷的轉法）。
 """
 
 import time
-from collections.abc import Iterator
 from dataclasses import dataclass, field
-from itertools import combinations
 
 import numpy as np
 
@@ -21,7 +19,6 @@ from cube_solver.engine.coord_builder import (
     TargetItem,
     cube_to_pieces,
     heuristic_components,
-    target_met,
 )
 from cube_solver.engine.pdb_builder import load_components
 from cube_solver.engine.stage import Method, Stage
@@ -78,46 +75,26 @@ def merge_items(groups_newest_first: list[tuple[TargetItem, ...]]) -> list[Targe
     return [(t, p, k) for (t, p), k in merged.items()]
 
 
-def step_items(
-    history: list[tuple[TargetItem, ...]],
-    stage: Stage,
-    done: tuple[int, ...],
-    new: int,
-) -> list[TargetItem]:
-    """某一步的累積目標（新的在前）。
-
-    history 是前面各段已完成的組（依時間先後）。同一段內已完成的組依 YAML 順序排列，
-    而不是實際完成的順序：這樣同一個目標組合一定產生同一組 component，建表時才能事先列舉。
-    """
-    groups = [stage.targets[new]]
-    groups += [stage.targets[i] for i in sorted(done, reverse=True)]
-    groups += list(reversed(history))
-    return merge_items(groups)
+def stage_items(history: list[tuple[TargetItem, ...]], stage: Stage) -> list[TargetItem]:
+    """某段的累積目標：本段 + 前面所有段（新的在前）。"""
+    return merge_items([stage.target, *reversed(history)])
 
 
-def iter_step_targets(method: Method) -> Iterator[tuple[Stage, list[TargetItem]]]:
-    """列舉一份解法所有可能出現的「一步的目標」，建表時用來決定要建哪些 PDB。"""
+def iter_stage_targets(method: Method) -> list[list[TargetItem]]:
+    """一份解法各段（`solve: all` 除外）的累積目標，建表時用來決定要建哪些 PDB。"""
+    targets: list[list[TargetItem]] = []
     history: list[tuple[TargetItem, ...]] = []
     for stage in method.stages:
-        n = len(stage.targets)
-        if stage.solve_all:
-            pass
-        elif stage.order_any:
-            for new in range(n):
-                others = [i for i in range(n) if i != new]
-                for r in range(len(others) + 1):
-                    for done in combinations(others, r):
-                        yield stage, step_items(history, stage, done, new)
-        else:
-            for new in range(n):
-                yield stage, step_items(history, stage, tuple(range(new)), new)
-        history += list(stage.targets)
+        if not stage.solve_all:
+            targets.append(stage_items(history, stage))
+        history.append(stage.target)
+    return targets
 
 
 def required_components(method: Method) -> list[Component]:
     """一份解法需要的所有 component（去除重複）。"""
     seen: dict[str, Component] = {}
-    for _, items in iter_step_targets(method):
+    for items in iter_stage_targets(method):
         for c in heuristic_components(items):
             seen.setdefault(c.key, c)
     return list(seen.values())
@@ -135,25 +112,15 @@ def face_repeat_mask(moves: list[Move]) -> np.ndarray:
     return mask
 
 
-def search_options(
-    cube: CubieCube, options: list[list[TargetItem]], moves: list[Move], deadline: float
+def search_target(
+    cube: CubieCube, items: list[TargetItem], moves: list[Move], deadline: float
 ) -> list[Move]:
-    """用 IDA* 找出「達成任一選項」的最短轉法。"""
-    components: dict[str, Component] = {}
-    option_keys: list[list[str]] = []
-    for items in options:
-        comps = heuristic_components(items)
-        option_keys.append([c.key for c in comps])
-        for c in comps:
-            components.setdefault(c.key, c)
-    comp_list = list(components.values())
-    index = {c.key: i for i, c in enumerate(comp_list)}
+    """用 IDA* 找出達成目標的最短轉法。"""
+    comp_list = heuristic_components(items)
     rows, arena, offsets = load_components(comp_list)
-
-    opt_ptr = np.zeros(len(options) + 1, np.int64)
-    opt_comps = np.array([index[k] for keys in option_keys for k in keys], np.int64)
-    for i, keys in enumerate(option_keys):
-        opt_ptr[i + 1] = opt_ptr[i] + len(keys)
+    # IDA* 支援「多個選項任一成立」；這裡只有一個選項，包含所有 component
+    opt_ptr = np.array([0, len(comp_list)], np.int64)
+    opt_comps = np.arange(len(comp_list), dtype=np.int64)
 
     cs, es = cube_to_pieces(cube)
     move_arr = np.array([int(m) for m in moves], np.int64)
@@ -191,7 +158,7 @@ def run_stage(
     history: list[tuple[TargetItem, ...]],
     ctx: SearchContext,
 ) -> tuple[list[Move], bool]:
-    """執行一段，回傳 (這一段的轉法（各步串接）, 是否保證為該段最佳)。"""
+    """執行一段，回傳 (這一段的轉法, 是否保證為該段最佳)。"""
     moves = stage_moves(stage, ctx.allowed)
     if stage.solve_all:
         # 延遲 import：只有用到時才載入大型表
@@ -199,29 +166,7 @@ def run_stage(
 
         return solve_all(cube, moves, ctx.strategy, ctx.deadline)
 
-    result: list[Move] = []
-    n = len(stage.targets)
-    if not stage.order_any:
-        for new in range(n):
-            items = step_items(history, stage, tuple(range(new)), new)
-            step = search_options(cube, [items], moves, ctx.deadline)
-            cube = cube.apply_moves(step)
-            result += step
-        return result, True
-
-    done: set[int] = set()
-    while len(done) < n:
-        remaining = [i for i in range(n) if i not in done]
-        frozen = tuple(sorted(done))
-        options = [step_items(history, stage, frozen, new) for new in remaining]
-        step = search_options(cube, options, moves, ctx.deadline)
-        cube = cube.apply_moves(step)
-        result += step
-        # 一步可能同時完成好幾組（例如某組本來就是好的），全部記為完成
-        for new, items in zip(remaining, options, strict=True):
-            if target_met(cube, items):
-                done.add(new)
-    return result, True
+    return search_target(cube, stage_items(history, stage), moves, ctx.deadline), True
 
 
 def run_method(cube: CubieCube, method: Method, ctx: SearchContext) -> RunResult:
@@ -238,7 +183,7 @@ def run_method(cube: CubieCube, method: Method, ctx: SearchContext) -> RunResult
             return result
         cube = cube.apply_moves(moves)
         result.stages.append(StageOutcome(stage.name, moves, optimal))
-        history += list(stage.targets)
+        history.append(stage.target)
     return result
 
 

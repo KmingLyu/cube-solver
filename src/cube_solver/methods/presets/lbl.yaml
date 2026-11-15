@@ -1,14 +1,15 @@
 # 層先法（初學者解法）：一層一層完成，每一段的目標都很小
 name: LBL
+display_order: 2
+# 白色朝下、綠色在前：先 z2 再開始解；以下塊名都以轉完後的拿法稱呼
+hold: z2
 stages:
   - name: 底層十字
     solve: [DF, DR, DB, DL]
   - name: 底層角塊
-    groups: [[DFR], [DRB], [DBL], [DLF]]
-    order: any
+    solve: [DFR, DRB, DBL, DLF]
   - name: 中層邊塊
-    groups: [[FR], [BR], [BL], [FL]]
-    order: any
+    solve: [FR, BR, BL, FL]
   - name: 頂層十字
     orient: [UF, UR, UB, UL]
   - name: 頂層角塊方向

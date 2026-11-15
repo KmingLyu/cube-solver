@@ -1,6 +1,9 @@
 # Roux：左右兩個 1x2x3 區塊 → 頂層角塊 → 剩下六個邊與中層（LSE）
 # 本版不支援 M 轉，所以 LSE 不設 moves 限制（用一般面轉完成）
 name: Roux
+display_order: 4
+# 白色朝下、綠色在前：先 z2 再開始解；以下塊名都以轉完後的拿法稱呼
+hold: z2
 stages:
   - name: First Block
     solve: [DL, FL, BL, DLF, DBL]

@@ -1,6 +1,0 @@
-# 最簡單的 preset：只做底層十字（D 面四個邊塊歸位）。
-# 用來示範 preset 格式，也是 M3 的驗收對象。
-name: Cross
-stages:
-  - name: Cross
-    solve: [DF, DR, DB, DL]

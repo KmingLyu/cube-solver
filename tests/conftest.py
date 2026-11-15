@@ -37,6 +37,23 @@ def built_tables() -> None:
     api.ensure_tables(progress=print)
 
 
+@pytest.fixture
+def cross_preset(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """掛上測試專用的 `cross` 解法（只做十字），內建解法照常可用。"""
+    from pathlib import Path
+
+    from cube_solver.engine import stage as stage_module
+
+    preset_dir = tmp_path_factory.mktemp("presets")
+    sources = [
+        *stage_module.PRESET_DIR.glob("*.yaml"),
+        Path(__file__).parent / "presets" / "cross.yaml",
+    ]
+    for src in sources:
+        (preset_dir / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(stage_module, "PRESET_DIR", preset_dir)
+
+
 def random_cube(rng: random.Random) -> CubieCube:
     """均勻隨機的合法狀態（random-state），比隨機轉法更能代表「任意狀態」。"""
 

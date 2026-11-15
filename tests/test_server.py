@@ -8,6 +8,9 @@ from fastapi.testclient import TestClient
 
 from cube_solver.server.app import WEB_DIR, create_app
 
+# 本檔多處用測試專用的 cross 解法（只做十字）
+pytestmark = pytest.mark.usefixtures("cross_preset")
+
 
 @pytest.fixture
 def client() -> TestClient:
@@ -34,11 +37,39 @@ def test_meta(client: TestClient) -> None:
     resp = client.get("/meta")
     assert resp.status_code == 200
     data = resp.json()
-    assert {"id": "cross", "name": "Cross", "stages": ["Cross"]} in data["methods"]
+    lbl_stages = [
+        "底層十字",
+        "底層角塊",
+        "中層邊塊",
+        "頂層十字",
+        "頂層角塊方向",
+        "頂層角塊位置",
+        "頂層邊塊位置",
+    ]
+    assert {"id": "lbl", "name": "LBL", "stages": lbl_stages} in data["methods"]
     assert data["notations"][0] == "standard"
     assert data["tables_ready"] is True
     assert len(data["moves"]) == 18
     assert data["moves"][:3] == ["U", "U2", "U'"]
+
+
+def test_timeout_not_in_ui_and_default_is_generous() -> None:
+    """時限不在 UI 上設定；程式預設 60 秒，足夠分階段解法跑完。"""
+    import inspect
+
+    from cube_solver import api
+    from cube_solver.server.app import SolveRequest
+
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="timeout"' not in html
+    assert inspect.signature(api.solve).parameters["timeout_s"].default == 60
+    assert SolveRequest.model_fields["timeout_s"].default == 60
+
+
+def test_meta_optimal_methods(client: TestClient) -> None:
+    """/meta 列出可證明最短的解法（只有一段且是整顆復原），前端據此說明超時的意義。"""
+    data = client.get("/meta").json()
+    assert data["optimal_methods"] == ["optimal"]
 
 
 def _web_text() -> str:
