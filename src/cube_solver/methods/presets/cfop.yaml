@@ -1,0 +1,13 @@
+# CFOP（Fridrich 法）：十字 → 前兩層（四組角邊對，順序不限）→ 頂層方向 → 頂層排列
+name: CFOP
+stages:
+  - name: Cross
+    solve: [DF, DR, DB, DL]
+  - name: F2L
+    # 每組是一對角塊 + 邊塊；order: any 表示每一步多完成一組，哪一組先都可以
+    groups: [[DFR, FR], [DRB, BR], [DBL, BL], [DLF, FL]]
+    order: any
+  - name: OLL
+    orient: [U-layer]
+  - name: PLL
+    solve: all
