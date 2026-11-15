@@ -1,0 +1,8 @@
+.agents/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/
+src/cube_solver/web/vendor/

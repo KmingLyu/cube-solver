@@ -1,0 +1,64 @@
+"""M1：FastAPI 伺服器與靜態前端的驗收測試。"""
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cube_solver.server.app import WEB_DIR, create_app
+
+
+@pytest.fixture
+def client() -> TestClient:
+    """建立測試用的 FastAPI client。"""
+    return TestClient(create_app())
+
+
+def test_index_serves_twisty_player(client: TestClient) -> None:
+    """首頁要是 HTML，並放一個 twisty-player 顯示 3D 方塊。"""
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+    assert "<twisty-player" in resp.text
+
+
+def test_static_assets_are_served(client: TestClient) -> None:
+    """app.js 與 style.css 能被瀏覽器取得。"""
+    for path in ("/app.js", "/cubing-loader.js", "/style.css"):
+        assert client.get(path).status_code == 200
+
+
+def test_meta_stub(client: TestClient) -> None:
+    """GET /meta 回傳 spec 第 6 節的欄位；M1 尚無解法。"""
+    resp = client.get("/meta")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["methods"] == []
+    assert data["notations"] == ["standard"]
+    assert data["tables_ready"] is True
+    assert len(data["moves"]) == 18
+    assert data["moves"][:3] == ["U", "U2", "U'"]
+
+
+def _web_text() -> str:
+    """把 web/ 下所有 html/js 文字串起來，方便檢查。"""
+    files = [*WEB_DIR.glob("*.html"), *WEB_DIR.glob("*.js")]
+    return "\n".join(Path(f).read_text(encoding="utf-8") for f in files)
+
+
+def test_cubing_version_is_pinned_in_one_place() -> None:
+    """cubing.js 版本號必須鎖死（x.y.z），且只寫在一處（NFR-5）。"""
+    text = _web_text()
+    versions = re.findall(r"CUBING_VERSION\s*=\s*\"([^\"]+)\"", text)
+    assert len(versions) == 1
+    assert re.fullmatch(r"\d+\.\d+\.\d+", versions[0])
+    # CDN 網址不得出現未鎖定版本的 cubing（例如 cubing@latest 或沒有 @）
+    assert "cubing@latest" not in text
+    assert not re.search(r"npm/cubing(?!@)", text)
+
+
+def test_import_map_loader_runs_before_modules() -> None:
+    """import map 必須在任何 module script 之前建立，否則瀏覽器會忽略它。"""
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    assert html.index("cubing-loader.js") < html.index('type="module"')

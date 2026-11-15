@@ -1,0 +1,37 @@
+[project]
+name = "cube-solver"
+version = "0.1.0"
+description = "3x3 魔術方塊自動求解器：Python 演算法 + FastAPI + cubing.js 3D 動畫"
+readme = "README.md"
+authors = [
+    { name = "呂可名", email = "keming0325@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.163.0",
+    "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+cube-solver = "cube_solver.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.11.2,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.5",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
