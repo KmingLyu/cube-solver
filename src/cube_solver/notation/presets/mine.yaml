@@ -1,0 +1,15 @@
+# 自訂轉法代號（初版範例，請依自己的習慣修改；每次求解都會重新讀取，不需重啟）
+#
+# 格式：代號: "標準記號序列"
+#   - 一對一：A: "R"（輸出時所有 R 都會顯示成 A）
+#   - 一對多：Sx: "R U R' U'"
+#   - 可以包含整顆轉動 x/y/z
+#   - 對應到寬層轉（r、Rw…）或 M/E/S 的代號：輸出時不使用；出現在打亂中會回報錯誤
+name: mine
+aliases:
+  Sx: "R U R' U'"        # sexy move
+  Sxi: "U R U' R'"       # 反向 sexy
+  Sl: "R' F R F'"        # sledgehammer
+  Su: "R U R' U R U2 R'" # Sune
+  As: "R U2 R' U' R U' R'"  # Anti-Sune
+  Mx: "M"                # 範例：本版不支援 M，此代號不會出現在輸出中

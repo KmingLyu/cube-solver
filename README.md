@@ -2,7 +2,7 @@
 
 3x3 魔術方塊自動求解器：Python 演算法 + FastAPI + cubing.js 3D 動畫。完整規格見 [`docs/spec.md`](docs/spec.md)。
 
-> 目前進度：**M3**——通用階段引擎（自動座標與 PDB）、IDA*、YAML 定義的 Cross、`/solve`、3D 播放。
+> 目前進度：**M4**——自訂代號（`notation/presets/mine.yaml`）、限定轉法、可解性判斷、整顆轉動（x/y/z）。
 
 ## 啟動
 

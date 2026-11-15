@@ -1,6 +1,13 @@
 """核心唯一的對外入口：`solve()`。
 
 CLI、Jupyter、FastAPI 都只透過這個模組使用演算法，所以之後換掉介面層也不影響核心。
+
+一次求解的流程：
+
+1. 記號層：自訂代號展開 → 去掉 x/y/z（記下最後的視角）→ 18 種面轉
+2. 限定轉法：使用者的稱呼換算到核心視角；嚴格模式先用 sympy 判斷可解性
+3. 引擎：依 preset 逐段 IDA*
+4. 記號層：換回使用者的視角（或用動態規劃插入整顆轉動）→ 收成自訂代號
 """
 
 import time
@@ -8,12 +15,15 @@ from dataclasses import dataclass, field
 
 from cube_solver.core.cubie import CubieCube
 from cube_solver.core.facelet import to_cubie
+from cube_solver.core.moves import ALL_MOVES, Move
 from cube_solver.engine import runner
 from cube_solver.engine.pdb_builder import get_table, table_name
 from cube_solver.engine.stage import Method, list_method_ids, load_method
-from cube_solver.errors import InvalidInputError
-from cube_solver.notation import standard
-from cube_solver.search.moveset import FULL
+from cube_solver.errors import InvalidInputError, MoveSetError, UnsolvableError
+from cube_solver.notation import frame as frames
+from cube_solver.notation import mapping, standard
+from cube_solver.search.moveset import MoveSet, parse_moveset
+from cube_solver.search.reachability import group_order, is_reachable
 from cube_solver.tables import registry
 from cube_solver.tables.pdb import ProgressFn
 
@@ -50,25 +60,46 @@ class Solution:
     """打亂換算成標準記號（含 x/y/z），前端播放時當作起點；facelet 輸入時為 None。"""
 
 
+@dataclass
+class ParsedState:
+    """解析後的輸入。"""
+
+    cube: CubieCube
+    frame: frames.Frame
+    """打亂結束時的視角；解法要用這個視角換回使用者的稱呼。"""
+    scramble_standard: str | None
+
+
 def looks_like_facelets(text: str) -> bool:
     """54 個字元、沒有空白，視為 facelet 字串。"""
     return len(text) == 54 and not any(ch.isspace() for ch in text)
 
 
-def parse_state(state: str | CubieCube) -> tuple[CubieCube, str | None]:
-    """把輸入轉成 CubieCube：可以是 CubieCube、facelet 字串或打亂序列。
-
-    回傳 (方塊, 標準記號的打亂)；不是打亂序列時第二項為 None。
-    """
+def parse_state(state: str | CubieCube, notation: mapping.Notation | None = None) -> ParsedState:
+    """把輸入轉成 CubieCube：可以是 CubieCube、facelet 字串或打亂序列（可含自訂代號、x/y/z）。"""
     if isinstance(state, CubieCube):
         cube = state.copy()
         cube.validate()
-        return cube, None
+        return ParsedState(cube, frames.IDENTITY, None)
     text = state.strip()
     if looks_like_facelets(text):
-        return to_cubie(text), None
-    moves = standard.parse(text)
-    return CubieCube().apply_moves(moves), standard.format(moves)
+        return ParsedState(to_cubie(text), frames.IDENTITY, None)
+    tokens = mapping.expand(standard.tokenize(text), notation)
+    moves, final_frame = frames.strip_rotations(tokens)
+    return ParsedState(CubieCube().apply_moves(moves), final_frame, " ".join(tokens))
+
+
+def _core_allowed(user: MoveSet, frame: frames.Frame, allow_rotations: bool) -> MoveSet:
+    """使用者的允許集合（用他的稱呼）→ 核心搜尋用的轉法。
+
+    - 嚴格模式：使用者稱呼 L 的面，實際是 frame 中值為 L 的那個中心。
+    - 整顆轉動模式：面不限制（之後再用 x/y/z 轉到允許的位置），只保留角度限制。
+    """
+    if allow_rotations:
+        return MoveSet(frozenset(m for m in ALL_MOVES if m.power in user.powers))
+    return MoveSet(
+        frozenset(Move.from_face_power(frame.index(m.face), m.power) for m in user.moves)
+    )
 
 
 def solve(
@@ -83,9 +114,9 @@ def solve(
     """求解。
 
     Args:
-        state: CubieCube、54 字元 facelet 字串，或打亂序列。
+        state: CubieCube、54 字元 facelet 字串，或打亂序列（可用自訂代號與 x/y/z）。
         method: 解法 preset 名稱（`methods/presets/*.yaml` 的檔名）。
-        notation: 輸出的記號；`standard` 為標準記號。
+        notation: 輸入與輸出的記號；`standard` 為標準記號，其餘為 `notation/presets/*.yaml`。
         allowed_moves: 限定轉法，例如 `"<R,U>"` 或 `["R", "U2"]`。
         allow_rotations: 允許用 x/y/z 把被禁止的面轉到允許的位置。
         strategy: `ida`（預設）或 `kociemba`，只影響 `solve: all` 的階段。
@@ -99,15 +130,54 @@ def solve(
     start = time.perf_counter()
     if strategy not in STRATEGIES:
         raise InvalidInputError(f"strategy 只能是 {' 或 '.join(STRATEGIES)}")
+    notes = None if notation == mapping.STANDARD else mapping.load(notation)
     m = load_method(method)
-    cube, scramble_standard = parse_state(state)
-    ctx = runner.SearchContext(allowed=FULL, strategy=strategy, deadline=start + timeout_s)
-    run = runner.run_method(cube, m, ctx)
+    parsed = parse_state(state, notes)
+    user_allowed = parse_moveset(allowed_moves)
+    allowed = _core_allowed(user_allowed, parsed.frame, allow_rotations)
 
-    solution = Solution(method=m.id, complete=run.complete, scramble_standard=scramble_standard)
-    for outcome in run.stages:
-        text = standard.format(outcome.moves)
-        solution.stages.append(StageResult(outcome.name, text, text, len(outcome.moves)))
+    for stage in m.stages:
+        if not runner.stage_moves(stage, allowed):
+            raise MoveSetError(f"階段 {stage.name} 的轉法與限定轉法沒有交集")
+    # 可解性只對「最後整顆復原」的解法有意義；只做部分目標（例如只做十字）時不檢查整體狀態
+    needs_full_solve = any(stage.solve_all for stage in m.stages)
+    if (
+        needs_full_solve
+        and not allowed.is_full
+        and not allow_rotations
+        and not is_reachable(parsed.cube, allowed.moves)
+    ):
+        names = " ".join(str(x) for x in user_allowed.sorted())
+        raise UnsolvableError(
+            f"這個狀態無法只用 {names} 復原（這些轉法只能產生 "
+            f"{group_order(allowed.moves):,} 種狀態，目前的狀態不在其中）"
+        )
+
+    ctx = runner.SearchContext(allowed=allowed, strategy=strategy, deadline=start + timeout_s)
+    run = runner.run_method(parsed.cube, m, ctx)
+
+    # 換回使用者的視角：整顆轉動模式整串一起做動態規劃，再依面轉數切回各段
+    per_stage: list[list[str]]
+    if allow_rotations:
+        all_moves = [mv for o in run.stages for mv in o.moves]
+        tokens = frames.with_rotations(all_moves, user_allowed.moves, parsed.frame)
+        per_stage = _split_by_face_moves(tokens, [len(o.moves) for o in run.stages])
+    else:
+        per_stage = [frames.relabel(o.moves, parsed.frame) for o in run.stages]
+
+    solution = Solution(
+        method=m.id, complete=run.complete, scramble_standard=parsed.scramble_standard
+    )
+    for outcome, tokens in zip(run.stages, per_stage, strict=True):
+        solution.stages.append(
+            StageResult(
+                name=outcome.name,
+                moves=" ".join(mapping.collapse(tokens, notes)),
+                moves_standard=" ".join(tokens),
+                length=len(outcome.moves),
+            )
+        )
+        solution.rotations += sum(1 for t in tokens if standard.is_rotation(t))
     solution.total_length = sum(s.length for s in solution.stages)
     solution.optimal = (
         run.complete
@@ -117,6 +187,22 @@ def solve(
     )
     solution.elapsed_ms = round((time.perf_counter() - start) * 1000)
     return solution
+
+
+def _split_by_face_moves(tokens: list[str], lengths: list[int]) -> list[list[str]]:
+    """把插入整顆轉動後的 token 串依各段的面轉數切開；整顆轉動跟著它後面的面轉。"""
+    result: list[list[str]] = []
+    i = 0
+    for n in lengths:
+        part: list[str] = []
+        faces = 0
+        while faces < n:
+            part.append(tokens[i])
+            if not standard.is_rotation(tokens[i]):
+                faces += 1
+            i += 1
+        result.append(part)
+    return result
 
 
 # ── 建表與 metadata ──────────────────────────────────────────────
@@ -152,7 +238,7 @@ def tables_ready() -> bool:
 
 def notation_names() -> list[str]:
     """可選的記號：standard 加上自訂代號 preset。"""
-    return ["standard"]
+    return [mapping.STANDARD, *mapping.list_notations()]
 
 
 def method_infos() -> list[dict[str, object]]:
