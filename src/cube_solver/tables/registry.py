@@ -44,6 +44,7 @@ def get(
     build: bool = False,
     progress: ProgressFn | None = None,
     describe: str = "",
+    cache: bool = True,
 ) -> np.ndarray:
     """取得一張表。
 
@@ -53,6 +54,7 @@ def get(
         build: 是否允許建表；request 中一律為 False。
         progress: 建表時顯示進度的函式。
         describe: 進度訊息中顯示的說明。
+        cache: 是否留在記憶體快取（呼叫端自己保存內容時設為 False）。
     """
     table = _cache.get(name)
     if table is not None:
@@ -75,7 +77,8 @@ def get(
             raise TablesNotReadyError(
                 f"表 {name}（{describe}）尚未建立，請先執行 cube-solver build-tables"
             )
-        _cache[name] = table
+        if cache:
+            _cache[name] = table
         return table
 
 

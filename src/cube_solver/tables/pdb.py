@@ -127,9 +127,9 @@ def pack(dist: np.ndarray) -> np.ndarray:
 
 
 @numba.njit(cache=True, inline="always")
-def lookup(packed: np.ndarray, idx: int) -> int:
-    """從 4 bit 壓縮表讀出距離。"""
-    b = packed[idx >> 1]
+def lookup(packed: np.ndarray, offset: int, idx: int) -> int:
+    """從 4 bit 壓縮表讀出距離；offset 是這張表在 packed 中的起點（byte）。"""
+    b = np.int64(packed[offset + (idx >> 1)])
     if idx & 1:
         return b >> 4
     return b & 15

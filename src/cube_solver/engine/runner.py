@@ -20,7 +20,7 @@ from cube_solver.engine.coord_builder import (
     Component,
     TargetItem,
     cube_to_pieces,
-    partition,
+    heuristic_components,
     target_met,
 )
 from cube_solver.engine.pdb_builder import load_components
@@ -118,7 +118,7 @@ def required_components(method: Method) -> list[Component]:
     """一份解法需要的所有 component（去除重複）。"""
     seen: dict[str, Component] = {}
     for _, items in iter_step_targets(method):
-        for c in partition(items):
+        for c in heuristic_components(items):
             seen.setdefault(c.key, c)
     return list(seen.values())
 
@@ -142,13 +142,13 @@ def search_options(
     components: dict[str, Component] = {}
     option_keys: list[list[str]] = []
     for items in options:
-        comps = partition(items)
+        comps = heuristic_components(items)
         option_keys.append([c.key for c in comps])
         for c in comps:
             components.setdefault(c.key, c)
     comp_list = list(components.values())
     index = {c.key: i for i, c in enumerate(comp_list)}
-    rows, tables = load_components(comp_list)
+    rows, arena, offsets = load_components(comp_list)
 
     opt_ptr = np.zeros(len(options) + 1, np.int64)
     opt_comps = np.array([index[k] for keys in option_keys for k in keys], np.int64)
@@ -164,7 +164,8 @@ def search_options(
         move_arr,
         face_repeat_mask(moves),
         rows,
-        tables,
+        arena,
+        offsets,
         opt_ptr,
         opt_comps,
         MAX_STAGE_DEPTH,

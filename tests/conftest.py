@@ -4,6 +4,7 @@ import random
 
 import pytest
 
+from cube_solver.core.cubie import CubieCube, permutation_parity
 from cube_solver.core.moves import Move
 
 
@@ -34,3 +35,21 @@ def built_tables() -> None:
 
     registry.configure(Path(__file__).resolve().parent.parent / "data")
     api.ensure_tables(progress=print)
+
+
+def random_cube(rng: random.Random) -> CubieCube:
+    """均勻隨機的合法狀態（random-state），比隨機轉法更能代表「任意狀態」。"""
+
+    cp = list(range(8))
+    ep = list(range(12))
+    rng.shuffle(cp)
+    rng.shuffle(ep)
+    if permutation_parity(cp) != permutation_parity(ep):
+        ep[0], ep[1] = ep[1], ep[0]  # 調整奇偶讓狀態合法
+    co = [rng.randrange(3) for _ in range(7)]
+    co.append((-sum(co)) % 3)
+    eo = [rng.randrange(2) for _ in range(11)]
+    eo.append(sum(eo) % 2)
+    cube = CubieCube(cp, co, ep, eo)
+    cube.validate()
+    return cube

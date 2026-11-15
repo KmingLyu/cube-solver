@@ -32,7 +32,7 @@ ORIENT = 1
 
 N_CORNER_PIECES = 8
 N_EDGE_PIECES = 12
-COMPONENT_SIZE_CAP = 5_000_000
+COMPONENT_SIZE_CAP = 6_000_000
 """自動產生的 component 大小上限（狀態數）；超過就拆成多個 PDB，heuristic 取最大值。"""
 
 FORMAT_VERSION = 1
@@ -235,6 +235,54 @@ def _make_component(items: list[TargetItem]) -> Component:
         edges=tuple(p for p, _ in es),
         edge_kinds=tuple(k for _, k in es),
     )
+
+
+# ── 預建的大型 component ────────────────────────────────────────
+
+PREBUILT_COMPONENTS: tuple[Component, ...] = (
+    # 全部 8 個角的位置與方向：8! × 3^7 = 88,179,840
+    Component(corners=tuple(range(8)), corner_kinds=(SOLVE,) * 8, corner_full=True),
+    # 6 個邊的位置與方向：12!/6! × 2^6 = 42,577,920（兩組合起來涵蓋全部 12 個邊）
+    Component(edges=(0, 1, 2, 3, 4, 5), edge_kinds=(SOLVE,) * 6),
+    Component(edges=(6, 7, 8, 9, 10, 11), edge_kinds=(SOLVE,) * 6),
+)
+"""比自動切分的上限大很多、啟動時一定會建的 component。
+
+只要某個目標「蘊含」它的目標（它要求的條件，目標都要求了），它的距離就是目標的下界，
+可以直接拿來加強 heuristic。這是通用的規則，與解法無關。
+"""
+
+
+def implies(items: list[TargetItem], component: Component) -> bool:
+    """目標 items 成立時，component 的目標是否一定也成立。"""
+    kinds = {(t, p): k for t, p, k in items}
+
+    def covered(t: str, piece: int, kind: int) -> bool:
+        k = kinds.get((t, piece))
+        return k is not None and (k == SOLVE or kind == ORIENT)
+
+    if component.corner_full and not all((("c", p) in kinds) for p in range(8)):
+        return False
+    if component.edge_full and not all((("e", p) in kinds) for p in range(12)):
+        return False
+    corners_ok = all(
+        covered("c", p, k) for p, k in zip(component.corners, component.corner_kinds, strict=True)
+    )
+    edges_ok = all(
+        covered("e", p, k) for p, k in zip(component.edges, component.edge_kinds, strict=True)
+    )
+    return corners_ok and edges_ok
+
+
+def heuristic_components(items: list[TargetItem]) -> list[Component]:
+    """一個目標用來算 heuristic 的所有 component：自動切分 + 被蘊含的預建大表。
+
+    自動切分的 component 保證涵蓋所有目標塊，所以「全部為 0 ⇔ 目標成立」仍然成立。
+    """
+    comps = partition(items)
+    keys = {c.key for c in comps}
+    comps += [c for c in PREBUILT_COMPONENTS if implies(items, c) and c.key not in keys]
+    return comps
 
 
 # ── 狀態轉換 ─────────────────────────────────────────────────────

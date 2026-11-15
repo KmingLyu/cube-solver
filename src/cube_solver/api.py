@@ -22,6 +22,7 @@ from cube_solver.engine.stage import Method, list_method_ids, load_method
 from cube_solver.errors import InvalidInputError, MoveSetError, UnsolvableError
 from cube_solver.notation import frame as frames
 from cube_solver.notation import mapping, standard
+from cube_solver.search import optimal
 from cube_solver.search.moveset import MoveSet, parse_moveset
 from cube_solver.search.reachability import group_order, is_reachable
 from cube_solver.tables import registry
@@ -214,7 +215,10 @@ def _all_methods() -> list[Method]:
 
 def ensure_tables(progress: ProgressFn | None = None) -> None:
     """建立所有內建解法需要的表（啟動時呼叫，不在 request 中呼叫）。"""
-    for m in _all_methods():
+    methods = _all_methods()
+    if any(stage.solve_all for m in methods for stage in m.stages):
+        optimal.ensure_tables(progress)
+    for m in methods:
         for c in runner.required_components(m):
             get_table(c, build=True, progress=progress)
 
@@ -230,6 +234,8 @@ def tables_ready() -> bool:
     try:
         methods = _all_methods()
     except InvalidInputError:
+        return False
+    if any(stage.solve_all for m in methods for stage in m.stages) and not optimal.tables_ready():
         return False
     return all(
         registry.exists(table_name(c)) for m in methods for c in runner.required_components(m)

@@ -39,3 +39,4 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: 里程碑驗收用的大量隨機測試（預設會執行；略過可用 -m 'not slow'）"]

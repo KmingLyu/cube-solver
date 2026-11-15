@@ -1,0 +1,5 @@
+# 整體最佳解：只有一段，直接整顆復原（strategy: ida 用 Korf，kociemba 用二階段法）
+name: 最佳解
+stages:
+  - name: 最佳解
+    solve: all
