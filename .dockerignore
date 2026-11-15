@@ -1,0 +1,11 @@
+.git
+.venv
+.agents
+.claude
+data
+**/__pycache__
+.pytest_cache
+.ruff_cache
+src/cube_solver/web/vendor
+tests
+docs

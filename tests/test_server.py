@@ -92,3 +92,16 @@ def test_vendor_config(client: TestClient) -> None:
     resp = client.get("/vendor-config.js")
     assert resp.status_code == 200
     assert "window.CUBING_VENDOR" in resp.text
+
+
+def test_vendor_reads_pinned_versions_from_loader() -> None:
+    """vendor 指令沿用 cubing-loader.js 中的版本號（單一設定處）。"""
+    from cube_solver.server.vendor import pinned_versions
+
+    versions = pinned_versions()
+    assert set(versions) == {"cubing", "three", "random-uint-below"}
+    assert all(re.fullmatch(r"\d+\.\d+\.\d+", v) for v in versions.values())
+
+
+def test_static_files_are_revalidated(client: TestClient) -> None:
+    assert client.get("/app.js").headers["cache-control"] == "no-cache"

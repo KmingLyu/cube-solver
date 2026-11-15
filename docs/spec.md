@@ -48,7 +48,7 @@
 每個解法是一份 stage 清單，每一段用 IDA\* 找該段最佳解。
 
 - 程式不知道自己在跑哪一種解法：層先法、CFOP、Roux、自訂的任意中間狀態，都是同一種格式的 YAML preset，只描述要依序達成哪些狀態
-- 內建 preset：`lbl`、`cfop`、`roux`、`optimal`（單一階段 `solve: all`）
+- 內建 preset：`lbl`、`cfop`、`roux`、`optimal`（單一階段 `solve: all`），另有示範用的 `cross`（只做十字）
 - 新增或修改解法只改 YAML，不改任何程式碼
 - 每段結束時，該段及前面所有段的目標都成立
 - 回傳每段的名稱、轉法、步數
@@ -204,8 +204,12 @@ cube-solver/
 
 - `engine/stage.py`：把 YAML 的一段解析成 `Stage(name, targets, moves)`
 - `engine/coord_builder.py`：依塊清單自動產生座標與 move table
-- `engine/pdb_builder.py`：自動建 PDB，以定義內容的 hash 當快取 key；塊太多時自動拆成多組 PDB，heuristic 取最大值
+- `engine/pdb_builder.py`：自動建 PDB，以定義內容的 hash 當快取 key；塊太多時自動拆成多組 PDB（每組 ≤ 600 萬狀態），heuristic 取最大值
+    - 某種塊（角或邊）全部在目標中時，改用「所有位置的方向」（角 3^7、邊 2^11）加上 solve 塊的位置，稱為 full 模式
+    - 預建的大型 PDB（Korf 的角塊表與兩張 6 邊表）只要其目標被本段目標蘊含，也一併用於 heuristic（通用規則，與解法無關）
+    - 載入後所有 PDB 放在同一塊連續記憶體（arena），搜尋時只傳 offset，避免多執行緒下的參考計數競爭
 - `engine/runner.py`：依序執行各段；每段目標 = 本段 + 前面所有段（累積）
+- IDA* 每一輪依開頭兩步把搜尋樹切成子樹，以 numba `nogil` 函式在執行緒池中並行搜尋；同一輪找到的解都是最佳解
 - `methods/presets/`：`lbl.yaml`、`cfop.yaml`、`roux.yaml`、`optimal.yaml`
 - `solve: all` 的階段可以改用預建的 Korf 大型 PDB（`strategy: ida`）或 Kociemba（`strategy: kociemba`）
 
@@ -216,7 +220,7 @@ Stage 欄位：
 | `name` | 階段名稱，顯示用 |
 | `solve` | 塊清單或 `all`：位置與方向都要對 |
 | `orient` | 塊清單或層名：只要方向對 |
-| `groups` + `order` | 多組塊；`order: any` 時每一步多完成一組，順序不限 |
+| `groups` + `order` | 多組塊；`order: any` 時每一步多完成一組，順序不限；`order: fixed`（預設）依序完成。不可與 `solve`/`orient` 並用 |
 | `moves` | 該段允許的轉法，選填，預設全部 |
 
 塊名用位置表示：角塊 `UFR`、`DFR`…，邊塊 `UF`、`FR`…；`U-layer` 這類層名是塊清單的簡寫。
@@ -241,7 +245,11 @@ Roux 在支援 M 轉之前，LSE 不設 `moves` 限制。
 
 `solve(state, method, notation="standard", allowed_moves=None, allow_rotations=False, strategy="ida", timeout_s=10) -> Solution`
 
-- `Solution`：`method`、`stages: list[StageResult]`、`total_length`、`rotations`、`elapsed_ms`、`optimal: bool`
+- `Solution`：`method`、`stages: list[StageResult]`、`total_length`、`rotations`、`elapsed_ms`、`optimal: bool`、`complete: bool`、`scramble_standard: str | None`
+    - `optimal`：整個解保證為整體最佳（只有單一 `solve: all` 階段且完整搜尋時為 true）
+    - `complete`：是否完成所有階段；超時時可能只完成前幾段
+    - `scramble_standard`：打亂換算成標準記號（含 x/y/z），前端當作播放起點；facelet 輸入時為 null
+- `state` 可以是 `CubieCube`、54 字元 facelet 字串或打亂序列；打亂可用自訂代號與 x/y/z，解法以打亂結束時的視角表示
 - `StageResult`：`name`、`moves`（使用者記號）、`moves_standard`、`length`
 
 ### server/ 與 web/
@@ -249,7 +257,8 @@ Roux 在支援 M 轉之前，LSE 不設 `moves` 限制。
 - `server/app.py`：FastAPI，只做輸入解析、呼叫 `solve()`、包成 JSON；`/solve` 用 `def`，讓 FastAPI 丟進 threadpool
 - `web/index.html` + `app.js`：打亂輸入、隨機打亂、解法 / 記號下拉、限定轉法勾選、求解按鈕、`<twisty-player>`、分段時間軸、解法列表
 - cubing.js 載入：CDN 網址寫死版本號（jsDelivr 的 `cubing@<版本>`），版本號放在單一設定處 `web/cubing-loader.js`；它產生 import map，直接載入 npm 套件 `dist/` 中的 ES module，相依的 three、random-uint-below 也鎖定版本（不用 jsDelivr `+esm`：它會重複打包內部 chunk，導致 custom element 重複註冊而無法渲染）；`web/vendor/` 有本地檔時優先載入本地檔，沒有就用 CDN（M8）
-- `cube-solver vendor`（選配）：用 Python 從 npm registry 下載同一版本的套件壓縮檔，解到 `web/vendor/`，不需要 Node；cubing.js 含多個 ES module、web worker 與相依套件（如 three.js），可能需要 import map，實作時需驗證離線可用
+- `cube-solver vendor`（選配）：用 Python 從 npm registry 下載同一版本的套件壓縮檔（驗證 sha512），解到 `web/vendor/<套件>@<版本>/`，不需要 Node；並把 bare import 改寫成相對路徑，讓 web worker 也能離線使用。server 以 `GET /vendor-config.js` 告訴前端有哪些本地套件
+- 隨機打亂：cubing.js 的隨機狀態打亂在 web worker 中執行，worker 不支援 import map 也不能跨網域載入，因此只在 vendor 模式可用；CDN 模式改用前端產生的 25 步隨機轉法
 
 ## 6. API 規格
 
@@ -298,7 +307,9 @@ API 只有兩支，其餘路徑都是靜態前端。
   ],
   "total_length": 52,
   "rotations": 0,
-  "elapsed_ms": 812
+  "elapsed_ms": 812,
+  "complete": true,
+  "scramble_standard": "R U R' F2 D"
 }
 ```
 
@@ -308,7 +319,7 @@ API 只有兩支，其餘路徑都是靜態前端。
 | --- | --- |
 | 200 | 成功；超時但有部分結果時也回 200，`optimal: false` |
 | 408 | 超時且沒有任何解 |
-| 422 | 狀態不合法、代號未定義、限定轉法下不可解、轉法交集為空；`detail` 帶原因 |
+| 422 | 狀態不合法、代號未定義、限定轉法下不可解、轉法交集為空；`detail` 帶原因（代號錯誤時為 `{"message", "token"}`） |
 | 503 | 表尚未建立完成 |
 
 ## 7. 環境與啟動
@@ -354,7 +365,7 @@ API 只有兩支，其餘路徑都是靜態前端。
 
 ## 8. 里程碑與驗收
 
-依序實作，前一個里程碑驗收通過才進下一個。每個里程碑結束時，`uv run pytest` 全綠，而且 `start.bat` 仍能一鍵啟動。
+依序實作，前一個里程碑驗收通過才進下一個。M5 的三份 preset 最後一段都是 `solve: all`，需要 M6/M7 的策略，所以實際完成順序為 M6 → M7 → M5。每個里程碑結束時，`uv run pytest` 全綠，而且 `start.bat` 仍能一鍵啟動。
 
 | 里程碑 | 內容 | 對應需求 | 驗收條件 |
 | --- | --- | --- | --- |
@@ -396,8 +407,8 @@ API 只有兩支，其餘路徑都是靜態前端。
 
 ## 10. 待確認事項
 
-**已決定**：本版不支援中間層（M/E/S、寬層轉），以免修改核心定義。支援整顆轉動（x/y/z），全部在 notation 層處理，核心仍只有 18 種面轉。自訂代號與標準記號的顯示在 UI 切換。cubing.js 用 CDN 並鎖定版本，離線需求由選配的 vendor 指令處理。
+**已決定**：套件除本文件列出者外，另用 pyyaml（讀 YAML preset）與 httpx（僅測試）。本版不支援中間層（M/E/S、寬層轉），以免修改核心定義。支援整顆轉動（x/y/z），全部在 notation 層處理，核心仍只有 18 種面轉。自訂代號與標準記號的顯示在 UI 切換。cubing.js 用 CDN 並鎖定版本，離線需求由選配的 vendor 指令處理。
 
-- [ ] 提供自訂代號的初版對照表，放進 `notation/presets/mine.yaml`（之後可隨時修改）
+- [ ] 提供自訂代號的初版對照表，放進 `notation/presets/mine.yaml`（之後可隨時修改）；目前是範例（Sx、Sl、Su 等）
 - [ ] Roux 的 LSE 是否需要真正的 M 轉？需要的話，在 core 加上中心朝向（24 種），其他模組不受影響
 - [ ] 若要把 vendor 下來的 cubing.js 放進 repo，先確認其授權條款

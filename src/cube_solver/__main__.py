@@ -95,6 +95,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--dev", action="store_true", help="開發模式：程式修改後自動重啟")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("build-tables", help="只建表，不啟動 server")
+    sub.add_parser("vendor", help="下載 cubing.js 到 web/vendor/，支援完全離線")
     return parser.parse_args(argv)
 
 
@@ -126,6 +127,11 @@ def serve(settings: Settings, dev: bool = False) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     """`cube-solver` 指令的進入點。"""
     args = _parse_args(argv)
+    if args.command == "vendor":
+        from cube_solver.server.vendor import vendor
+
+        vendor()
+        return
     settings = load_settings()
     build_tables(settings.data_dir)
     if args.command == "build-tables":

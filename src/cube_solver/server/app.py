@@ -5,7 +5,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -44,6 +44,19 @@ def create_app() -> FastAPI:
     讓 uvicorn 的 reload 模式與測試都能各自建立乾淨的實例。
     """
     app = FastAPI(title="cube-solver")
+
+    @app.middleware("http")
+    async def revalidate_static(request: Request, call_next):  # type: ignore[no-untyped-def]
+        """前端檔案要求瀏覽器每次用 ETag 驗證，改版後不會拿到舊檔。
+
+        vendor 檔案的版本號寫在路徑裡、內容不會變，可以長期快取。
+        """
+        response = await call_next(request)
+        if "/vendor/" in request.url.path:
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     @app.get("/meta")
     def meta() -> dict[str, Any]:

@@ -16,7 +16,7 @@
   const CDN = "https://cdn.jsdelivr.net/npm";
   const local = new Set(window.CUBING_VENDOR || []);
   // 本地與 CDN 的路徑結構相同：<base>/<套件>@<版本>/...
-  const base = (pkg) => `${local.has(pkg) ? "vendor" : CDN}/${pkg}`;
+  const base = (pkg) => `${local.has(pkg) ? "./vendor" : CDN}/${pkg}`;
 
   const cubingDist = `${base(`cubing@${CUBING_VERSION}`)}/dist/lib/cubing`;
   const subpaths = [
