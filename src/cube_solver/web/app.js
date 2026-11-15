@@ -1,14 +1,302 @@
-// 前端進入點：載入 cubing.js 的 <twisty-player> 並顯示 3D 方塊。
-// "cubing/twisty" 這個名稱由 cubing-loader.js 產生的 import map 對應到鎖定版本的 CDN 網址。
+// 前端進入點：輸入打亂 → POST /solve → 用 cubing.js 的 <twisty-player> 播放解法。
+// "cubing/..." 這些模組名稱由 cubing-loader.js 產生的 import map 對應到鎖定版本的網址。
 
-const status = document.getElementById("status");
+const $ = (id) => document.getElementById(id);
+const player = $("player");
+const DISPLAY_KEY = "cube-solver.display";
 
+let lastSolution = null; // 最近一次的求解結果
+let inputMode = "scramble";
+
+// ── 載入 cubing.js ──────────────────────────────────────────────
+
+let algModule = null;
 try {
-  // import 後 cubing.js 會註冊 <twisty-player> 這個 custom element，頁面上的元素就會自動渲染
+  // import 後 cubing.js 會註冊 <twisty-player>，頁面上的元素就會自動渲染
   await import("cubing/twisty");
-  status.textContent = "拖曳方塊即可旋轉視角";
+  algModule = await import("cubing/alg");
 } catch (err) {
-  status.textContent = `cubing.js 載入失敗：${err}`;
-  status.classList.add("error");
+  showMessage(`cubing.js 載入失敗：${err}`, true);
   console.error(err);
 }
+
+// ── 初始化 ─────────────────────────────────────────────────────
+
+const FACES = ["U", "R", "F", "D", "L", "B"];
+
+async function init() {
+  buildFaceCheckboxes();
+  restoreDisplayMode();
+  bindEvents();
+  await loadMeta();
+}
+
+async function loadMeta() {
+  try {
+    const meta = await (await fetch("meta")).json();
+    fillSelect($("method"), meta.methods.map((m) => [m.id, `${m.name}（${m.stages.join(" → ")}）`]));
+    fillSelect($("notation"), meta.notations.map((n) => [n, n === "standard" ? "標準記號" : n]));
+    $("method").value = meta.methods.some((m) => m.id === "cfop") ? "cfop" : meta.methods[0]?.id;
+    const badge = $("tables-status");
+    badge.textContent = meta.tables_ready ? "表已就緒" : "表建立中…";
+    badge.classList.toggle("warn", !meta.tables_ready);
+  } catch (err) {
+    showMessage(`無法取得 /meta：${err}`, true);
+  }
+}
+
+function fillSelect(select, items) {
+  select.replaceChildren(
+    ...items.map(([value, label]) => {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      return opt;
+    }),
+  );
+}
+
+function buildFaceCheckboxes() {
+  // 每個面一個勾選框；全部勾選等於不限定
+  $("faces").replaceChildren(
+    ...FACES.map((face) => {
+      const label = document.createElement("label");
+      label.className = "check";
+      label.innerHTML = `<input type="checkbox" value="${face}" checked> ${face}`;
+      return label;
+    }),
+  );
+}
+
+function bindEvents() {
+  document.querySelectorAll(".tab").forEach((tab) =>
+    tab.addEventListener("click", () => setInputMode(tab.dataset.input)),
+  );
+  $("random").addEventListener("click", randomScramble);
+  $("solve").addEventListener("click", solve);
+  $("speed").addEventListener("input", () => {
+    const v = Number($("speed").value);
+    player.tempoScale = v;
+    $("speed-value").textContent = `${v}×`;
+  });
+  document.querySelectorAll('input[name="display"]').forEach((radio) =>
+    radio.addEventListener("change", () => {
+      try {
+        localStorage.setItem(DISPLAY_KEY, radio.value);
+      } catch {
+        // 瀏覽器不允許 localStorage 時就只在這次頁面有效
+      }
+      renderStages(); // 切換顯示不需要重新求解
+    }),
+  );
+}
+
+function setInputMode(mode) {
+  inputMode = mode;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.input === mode));
+  $("input-scramble").hidden = mode !== "scramble";
+  $("input-facelets").hidden = mode !== "facelets";
+}
+
+function displayMode() {
+  return document.querySelector('input[name="display"]:checked')?.value ?? "both";
+}
+
+function restoreDisplayMode() {
+  let saved = "both";
+  try {
+    saved = localStorage.getItem(DISPLAY_KEY) ?? "both";
+  } catch {
+    // 忽略
+  }
+  const radio = document.querySelector(`input[name="display"][value="${saved}"]`);
+  (radio ?? document.querySelector('input[name="display"][value="both"]')).checked = true;
+}
+
+// ── 隨機打亂 ───────────────────────────────────────────────────
+
+async function randomScramble() {
+  $("random").disabled = true;
+  try {
+    let scramble;
+    try {
+      // cubing.js 的隨機狀態打亂需要 web worker；worker 不吃 import map、也不能跨網域，
+      // 所以只有在 `cube-solver vendor` 下載到本地後才能用。給它幾秒，失敗就改用隨機轉法。
+      const { randomScrambleForEvent } = await import("cubing/scramble");
+      scramble = (await withTimeout(randomScrambleForEvent("333"), 8000)).toString();
+    } catch (err) {
+      console.info("cubing.js 隨機狀態打亂不可用，改用 25 步隨機轉法：", err);
+      scramble = randomMoveScramble(25);
+    }
+    setInputMode("scramble");
+    $("scramble").value = scramble;
+  } finally {
+    $("random").disabled = false;
+  }
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms)),
+  ]);
+}
+
+// 隨機轉法打亂：不連續轉同一面，也不出現「U D U」這種同軸三連（等於少一步）
+function randomMoveScramble(n) {
+  const suffixes = ["", "2", "'"];
+  const axis = (face) => "UDRLFB".indexOf(face) >> 1;
+  const moves = [];
+  while (moves.length < n) {
+    const face = FACES[Math.floor(Math.random() * 6)];
+    const prev = moves.at(-1)?.[0];
+    const prev2 = moves.at(-2)?.[0];
+    if (face === prev) continue;
+    if (prev && prev2 && axis(face) === axis(prev) && axis(prev) === axis(prev2)) continue;
+    moves.push(face + suffixes[Math.floor(Math.random() * 3)]);
+  }
+  return moves.join(" ");
+}
+
+// ── 求解 ───────────────────────────────────────────────────────
+
+function allowedMoves() {
+  const text = $("allowed-text").value.trim();
+  if (text) return text;
+  const faces = [...$("faces").querySelectorAll("input:checked")].map((c) => c.value);
+  if (faces.length === FACES.length) return null;
+  return `<${faces.join(",")}>`;
+}
+
+async function solve() {
+  const body = {
+    method: $("method").value,
+    strategy: $("strategy").value,
+    notation: $("notation").value,
+    allowed_moves: allowedMoves(),
+    allow_rotations: $("allow-rotations").checked,
+    timeout_s: Number($("timeout").value) || 10,
+  };
+  if (inputMode === "scramble") body.scramble = $("scramble").value;
+  else body.facelets = $("facelets").value;
+
+  $("solve").disabled = true;
+  showMessage("求解中…");
+  try {
+    const resp = await fetch("solve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      showMessage(`錯誤 ${resp.status}：${formatDetail(data.detail)}`, true);
+      return;
+    }
+    lastSolution = { ...data, input: body };
+    const note = data.complete ? "" : "（超時，只完成部分階段）";
+    showMessage(`完成：${data.total_length} 步${note}`, !data.complete);
+    renderStages();
+    loadIntoPlayer();
+  } catch (err) {
+    showMessage(`求解失敗：${err}`, true);
+  } finally {
+    $("solve").disabled = false;
+  }
+}
+
+function formatDetail(detail) {
+  if (typeof detail === "string") return detail;
+  if (detail?.message) return detail.message;
+  if (Array.isArray(detail)) return detail.map((d) => d.msg).join("；");
+  return JSON.stringify(detail);
+}
+
+function showMessage(text, isError = false) {
+  const el = $("message");
+  el.textContent = text;
+  el.classList.toggle("error", isError);
+}
+
+// ── 顯示結果 ───────────────────────────────────────────────────
+
+function renderStages() {
+  const sol = lastSolution;
+  if (!sol) return;
+  const mode = displayMode();
+  const rot = sol.rotations ? `，整顆轉動 ${sol.rotations} 次` : "";
+  const opt = sol.optimal ? "，保證最佳" : "";
+  $("summary").textContent = `${sol.method}：共 ${sol.total_length} 步（HTM${rot}${opt}），${sol.elapsed_ms} ms`;
+  $("stages").replaceChildren(
+    ...sol.stages.map((stage) => {
+      const li = document.createElement("li");
+      const head = document.createElement("div");
+      head.className = "stage-head";
+      head.textContent = `${stage.name}（${stage.length} 步）`;
+      li.append(head);
+      const lines =
+        mode === "custom" ? [stage.moves] : mode === "standard" ? [stage.moves_standard] : [stage.moves, stage.moves_standard];
+      // 兩者相同時只顯示一行
+      for (const line of [...new Set(lines)]) {
+        const code = document.createElement("code");
+        code.textContent = line || "（不需要轉動）";
+        li.append(code);
+      }
+      return li;
+    }),
+  );
+}
+
+// 把一段標準記號字串切成 token 數（每個 token 在 twisty-player 裡是一步）
+const countTokens = (text) => (text.trim() ? text.trim().split(/\s+/).length : 0);
+
+function loadIntoPlayer() {
+  const sol = lastSolution;
+  const solutionText = sol.stages.map((s) => s.moves_standard).filter(Boolean).join(" ");
+  // 打亂輸入：直接播放原本的打亂（含 x/y/z）當作起點；facelet 輸入：用解法的反序列當起點
+  let setup;
+  if (sol.scramble_standard != null) {
+    setup = sol.scramble_standard;
+  } else if (algModule) {
+    setup = new algModule.Alg(solutionText).invert().toString();
+  } else {
+    setup = "";
+  }
+  player.experimentalSetupAlg = setup;
+  player.alg = solutionText;
+  player.timestamp = "start";
+  buildTimeline();
+}
+
+function buildTimeline() {
+  const sol = lastSolution;
+  const timeline = $("timeline");
+  let index = 0;
+  timeline.replaceChildren(
+    ...sol.stages.map((stage) => {
+      const start = index;
+      index += countTokens(stage.moves_standard);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "segment";
+      btn.style.flexGrow = String(Math.max(1, stage.length));
+      btn.textContent = stage.name;
+      btn.title = `${stage.name}：${stage.length} 步`;
+      btn.addEventListener("click", () => jumpTo(start));
+      return btn;
+    }),
+  );
+}
+
+async function jumpTo(moveIndex) {
+  // 跳到某段的開頭：用 twisty-player 的 indexer 把「第幾步」換成時間戳
+  try {
+    player.pause();
+    const indexer = await player.experimentalModel.indexer.get();
+    player.timestamp = indexer.indexToMoveStartTimestamp(moveIndex);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+await init();

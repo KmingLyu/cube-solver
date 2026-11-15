@@ -25,17 +25,17 @@ def test_index_serves_twisty_player(client: TestClient) -> None:
 
 def test_static_assets_are_served(client: TestClient) -> None:
     """app.js 與 style.css 能被瀏覽器取得。"""
-    for path in ("/app.js", "/cubing-loader.js", "/style.css"):
+    for path in ("/app.js", "/cubing-loader.js", "/style.css", "/vendor-config.js"):
         assert client.get(path).status_code == 200
 
 
-def test_meta_stub(client: TestClient) -> None:
-    """GET /meta 回傳 spec 第 6 節的欄位；M1 尚無解法。"""
+def test_meta(client: TestClient) -> None:
+    """GET /meta 回傳 spec 第 6 節的欄位。"""
     resp = client.get("/meta")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["methods"] == []
-    assert data["notations"] == ["standard"]
+    assert {"id": "cross", "name": "Cross", "stages": ["Cross"]} in data["methods"]
+    assert data["notations"][0] == "standard"
     assert data["tables_ready"] is True
     assert len(data["moves"]) == 18
     assert data["moves"][:3] == ["U", "U2", "U'"]
@@ -62,3 +62,33 @@ def test_import_map_loader_runs_before_modules() -> None:
     """import map 必須在任何 module script 之前建立，否則瀏覽器會忽略它。"""
     html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
     assert html.index("cubing-loader.js") < html.index('type="module"')
+
+
+def test_solve_cross_endpoint(client: TestClient) -> None:
+    resp = client.post("/solve", json={"scramble": "R U F D2 L B2", "method": "cross"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["method"] == "cross"
+    assert data["stages"][0]["name"] == "Cross"
+    assert data["total_length"] == data["stages"][0]["length"] <= 8
+    assert data["scramble_standard"] == "R U F D2 L B2"
+
+
+def test_solve_errors(client: TestClient) -> None:
+    # 打亂與 facelet 二擇一
+    assert client.post("/solve", json={"method": "cross"}).status_code == 422
+    # 未定義的代號：指出 token
+    resp = client.post("/solve", json={"scramble": "R Q", "method": "cross"})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["token"] == "Q"
+    # 不合法的 facelet
+    resp = client.post("/solve", json={"facelets": "U" * 54, "method": "cross"})
+    assert resp.status_code == 422
+    # 不存在的解法
+    assert client.post("/solve", json={"scramble": "R", "method": "nope"}).status_code == 422
+
+
+def test_vendor_config(client: TestClient) -> None:
+    resp = client.get("/vendor-config.js")
+    assert resp.status_code == 200
+    assert "window.CUBING_VENDOR" in resp.text

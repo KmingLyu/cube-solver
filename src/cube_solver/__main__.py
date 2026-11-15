@@ -7,6 +7,7 @@ import argparse
 import os
 import socket
 import threading
+import time
 import webbrowser
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -69,13 +70,24 @@ def find_free_port(host: str, start: int, limit: int = PORT_SEARCH_LIMIT) -> int
 
 
 def build_tables(data_dir: Path) -> None:
-    """檢查並建立查表。
+    """檢查並建立所有查表，再做一次暖身求解讓 numba 先編譯好。
 
-    M1 還沒有任何表，只確保資料夾存在；之後的里程碑會在這裡建 move table 與 PDB，
-    而且一定在啟動 server 之前完成（request 中不建表）。
+    一定在啟動 server 之前完成（request 中不建表）。表已存在時只會讀檔，很快。
     """
+    # 延遲 import：只顯示 --help 時不必載入 numba
+    from cube_solver import api
+    from cube_solver.tables import registry
+
     data_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[cube-solver] 表的資料夾：{data_dir.resolve()}（目前沒有需要建立的表）")
+    registry.configure(data_dir)
+    # 也寫進環境變數：--dev 模式下 server 跑在子行程，要靠環境變數知道表在哪
+    os.environ["DATA_DIR"] = str(data_dir)
+    print(f"[cube-solver] 表的資料夾：{data_dir.resolve()}")
+    start = time.perf_counter()
+    api.ensure_tables(progress=lambda msg: print(msg, flush=True))
+    print("[cube-solver] 暖身（第一次會編譯 numba 函式）…", flush=True)
+    api.warm_up()
+    print(f"[cube-solver] 表已就緒（{time.perf_counter() - start:.1f}s）", flush=True)
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:

@@ -2,7 +2,7 @@
 
 3x3 魔術方塊自動求解器：Python 演算法 + FastAPI + cubing.js 3D 動畫。完整規格見 [`docs/spec.md`](docs/spec.md)。
 
-> 目前進度：**M2 core**——CubieCube、facelet、合法性檢查、標準記號；尚未有求解功能。
+> 目前進度：**M3**——通用階段引擎（自動座標與 PDB）、IDA*、YAML 定義的 Cross、`/solve`、3D 播放。
 
 ## 啟動
 

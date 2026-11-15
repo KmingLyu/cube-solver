@@ -6,23 +6,85 @@
   <title>Cube Solver</title>
   <link rel="stylesheet" href="style.css">
   <!-- 順序重要：import map 必須在任何 module script 之前建立 -->
+  <script src="vendor-config.js"></script>
   <script src="cubing-loader.js"></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header>
     <h1>魔術方塊求解器</h1>
+    <span id="tables-status" class="badge"></span>
   </header>
+
   <main>
-    <twisty-player
-      id="player"
-      puzzle="3x3x3"
-      alg=""
-      background="none"
-      control-panel="none"
-      hint-facelets="none"
-    ></twisty-player>
-    <p id="status" class="status">載入 3D 方塊中…</p>
+    <section class="panel inputs" aria-label="輸入">
+      <div class="field">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab active" data-input="scramble" role="tab">打亂序列</button>
+          <button type="button" class="tab" data-input="facelets" role="tab">Facelet 字串</button>
+        </div>
+        <div id="input-scramble" class="input-pane">
+          <textarea id="scramble" rows="2" spellcheck="false"
+            placeholder="例如 R U R' F2 D（可用自訂代號，也可含 x/y/z）"></textarea>
+          <button type="button" id="random">隨機打亂</button>
+        </div>
+        <div id="input-facelets" class="input-pane" hidden>
+          <textarea id="facelets" rows="2" spellcheck="false"
+            placeholder="54 字元，依 URFDLB 順序，例如 UUUUUUUUURRRRRRRRR…"></textarea>
+        </div>
+      </div>
+
+      <div class="row">
+        <label>解法 <select id="method"></select></label>
+        <label>策略
+          <select id="strategy">
+            <option value="ida">IDA*（最佳）</option>
+            <option value="kociemba">Kociemba（快速）</option>
+          </select>
+        </label>
+        <label>記號 <select id="notation"></select></label>
+        <label>時限（秒） <input id="timeout" type="number" min="1" max="600" value="10"></label>
+      </div>
+
+      <details class="restrict">
+        <summary>限定轉法</summary>
+        <div class="row faces" id="faces"></div>
+        <label>或直接輸入 <input id="allowed-text" placeholder='例如 <R,U> 或 R U2 F'></label>
+        <label class="check"><input type="checkbox" id="allow-rotations"> 允許整顆轉動（x/y/z）</label>
+      </details>
+
+      <button type="button" id="solve" class="primary">求解</button>
+      <p id="message" class="message" role="status"></p>
+    </section>
+
+    <section class="panel viewer" aria-label="3D 方塊">
+      <twisty-player
+        id="player"
+        puzzle="3x3x3"
+        alg=""
+        background="none"
+        control-panel="bottom-row"
+        hint-facelets="none"
+      ></twisty-player>
+      <div class="row speed">
+        <label>速度 <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1"></label>
+        <span id="speed-value">1×</span>
+      </div>
+      <div id="timeline" class="timeline" aria-label="分段時間軸"></div>
+    </section>
+
+    <section class="panel result" aria-label="解法">
+      <div class="row result-head">
+        <h2>解法</h2>
+        <div class="display" role="radiogroup" aria-label="記號顯示">
+          <label><input type="radio" name="display" value="custom"> 自訂代號</label>
+          <label><input type="radio" name="display" value="standard"> 標準記號</label>
+          <label><input type="radio" name="display" value="both"> 兩者並列</label>
+        </div>
+      </div>
+      <p id="summary" class="summary"></p>
+      <ol id="stages" class="stages"></ol>
+    </section>
   </main>
 </body>
 </html>
