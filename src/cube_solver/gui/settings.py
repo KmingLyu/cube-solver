@@ -1,8 +1,10 @@
-"""使用者設定：轉動記號與解法顯示方式，存成資料夾裡的 settings.ini。"""
+"""使用者設定：轉動記號、解法顯示方式與顏色配置，存成資料夾裡的 settings.ini。"""
 
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
+
+from cube_solver.colors.scheme import STANDARD_ID
 
 DISPLAY_MODES = ("custom", "standard", "both")
 """解法顯示方式：自訂代號、標準記號、兩者並列。"""
@@ -35,4 +37,14 @@ class UiSettings:
     @display.setter
     def display(self, value: str) -> None:
         self._qs.setValue("display", value)
+        self._qs.sync()
+
+    @property
+    def color_scheme(self) -> str:
+        """上次選的顏色配置 id（檢查是否仍存在且合法由介面負責）。"""
+        return str(self._qs.value("color_scheme", STANDARD_ID))
+
+    @color_scheme.setter
+    def color_scheme(self, value: str) -> None:
+        self._qs.setValue("color_scheme", value)
         self._qs.sync()

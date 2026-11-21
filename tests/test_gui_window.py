@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QAbstractButton, QWidget
 from pytestqt.qtbot import QtBot
 
 from cube_solver import api
+from cube_solver.colors import scheme
 from cube_solver.gui.cube_model import CubeModel
 from cube_solver.gui.main_window import MainWindow
 from cube_solver.gui.settings import UiSettings
@@ -27,6 +28,8 @@ class FakeView(QWidget):
         super().__init__()
         self.model = CubeModel()
         self.animated: list[str] = []
+        self.color_schemes: list[str] = []
+        self.camera_resets = 0
 
     def set_model(self, model: CubeModel) -> None:
         self.model = model.copy()
@@ -40,6 +43,12 @@ class FakeView(QWidget):
 
     def is_animating(self) -> bool:
         return False
+
+    def set_colors(self, color_scheme: scheme.ColorScheme) -> None:
+        self.color_schemes.append(color_scheme.id)
+
+    def reset_camera(self) -> None:
+        self.camera_resets += 1
 
 
 @pytest.fixture
@@ -468,3 +477,160 @@ def test_speed_slider(solved_window: MainWindow) -> None:
     assert window.player is not None
     assert window.player.speed == 2
     assert window.speed_label.text() == "2×"
+
+
+# ── 顏色配置 ──────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def bad_color_scheme(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """掛上一份顏色重複的配置 bad，內建的白底綠前照常可用。"""
+    folder = tmp_path / "colors"
+    folder.mkdir()
+    for src in scheme.PRESET_DIR.glob("*.yaml"):
+        (folder / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    (folder / "bad.yaml").write_text(
+        "name: bad\nfaces: {U: 白, D: 白, F: 綠, B: 藍, R: 橘, L: 紅}\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(scheme, "PRESET_DIR", folder)
+    return "bad"
+
+
+def test_color_scheme_menu(make_window: Callable[..., MainWindow]) -> None:
+    """顏色配置選單：第一項為「標準」，其後含「白底綠前」；預設套用標準配色。"""
+    window = make_window()
+    combo = window.color_combo
+    assert combo.itemText(0) == "標準"
+    assert combo.itemData(0) == scheme.STANDARD_ID
+    ids = [combo.itemData(i) for i in range(combo.count())]
+    assert "white-bottom" in ids
+    assert combo.itemText(ids.index("white-bottom")) == "白底綠前"
+    assert window.color_scheme == scheme.STANDARD_ID
+    assert window.view.color_schemes[-1] == scheme.STANDARD_ID
+
+
+def test_switch_color_scheme_recolors(
+    make_window: Callable[..., MainWindow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """切換配置立即重新上色，不重新求解。"""
+    window = make_window()
+    calls: list[object] = []
+    monkeypatch.setattr(api, "solve", lambda *a, **k: calls.append(a))
+    _select(window.color_combo, "white-bottom")
+    assert window.view.color_schemes[-1] == "white-bottom"
+    assert window.color_scheme == "white-bottom"
+    assert calls == []
+
+
+def test_invalid_color_scheme_keeps_selection(
+    make_window: Callable[..., MainWindow], bad_color_scheme: str
+) -> None:
+    """不合法的配置：顯示錯誤原因，保留原本的選擇。"""
+    window = make_window()
+    _select(window.color_combo, bad_color_scheme)
+    assert window.color_scheme == scheme.STANDARD_ID
+    assert window.color_combo.currentData() == scheme.STANDARD_ID
+    assert not window.color_message.isHidden()
+    assert "白" in window.color_message.text()
+
+
+def test_custom_scheme_solves_without_hold(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """自訂配置以使用者的拿法求解：CFOP 不以 z2 開頭，播完復原。"""
+    window = make_window()
+    _select(window.color_combo, "white-bottom")
+    _solve(qtbot, window, "R U F' D2 L B'", "cfop")
+    sol = window.solution
+    assert sol is not None
+    assert not sol.stages[0].moves_standard.startswith("z2")
+    window.to_end()
+    assert window.view.model.is_solved()
+
+
+def test_standard_scheme_keeps_hold(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """標準配置照常套用解法的 hold：CFOP 以 z2 開頭。"""
+    window = make_window()
+    _solve(qtbot, window, "R U F' D2 L B'", "cfop")
+    assert window.solution is not None
+    assert window.solution.stages[0].moves_standard.startswith("z2")
+
+
+def test_switch_clears_solution_with_hold(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """標準 → 自訂改變了拿法，而 CFOP 有 hold：清除解法並提示重新求解。"""
+    window = make_window()
+    _solve(qtbot, window, "R U F' D2 L B'", "cfop")
+    _select(window.color_combo, "white-bottom")
+    assert window.solution is None
+    assert window.player is None
+    assert window.stage_texts() == []
+    assert "重新求解" in window.message_label.text()
+
+
+def test_switch_keeps_solution_without_hold(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """optimal 沒有 hold：切換配置只重新上色，解法保留。"""
+    window = make_window()
+    _solve(qtbot, window, "R U F' D2 L B'", "optimal", strategy="kociemba")
+    sol = window.solution
+    _select(window.color_combo, "white-bottom")
+    assert window.solution is sol
+    assert window.player is not None
+    assert window.view.color_schemes[-1] == "white-bottom"
+
+
+def test_color_combo_disabled_while_solving(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """求解中不能切換配置（否則結果的拿法會與畫面不一致）。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R U F' D2 L B'")
+    _select(window.method_combo, "cfop")
+    window.solve()
+    assert not window.color_combo.isEnabled()
+    qtbot.waitUntil(lambda: not window.is_solving(), timeout=SOLVE_TIMEOUT_MS)
+    assert window.color_combo.isEnabled()
+
+
+def test_color_scheme_restored(make_window: Callable[..., MainWindow]) -> None:
+    """選擇會記住：重新開啟視窗仍為白底綠前。"""
+    window = make_window()
+    _select(window.color_combo, "white-bottom")
+    window.close()
+    again = make_window()
+    assert again.color_scheme == "white-bottom"
+    assert again.color_combo.currentData() == "white-bottom"
+    assert again.view.color_schemes[-1] == "white-bottom"
+
+
+@pytest.mark.parametrize("saved", ["deleted", "bad"])
+def test_invalid_saved_color_scheme_falls_back(
+    make_window: Callable[..., MainWindow],
+    settings: UiSettings,
+    bad_color_scheme: str,
+    saved: str,
+) -> None:
+    """保存的配置已不存在或不合法時改用標準。"""
+    settings.color_scheme = saved
+    window = make_window()
+    assert window.color_scheme == scheme.STANDARD_ID
+    assert window.color_combo.currentData() == scheme.STANDARD_ID
+
+
+# ── 重設視角 ──────────────────────────────────────────────────────
+
+
+def test_reset_view_button(solved_window: MainWindow) -> None:
+    """重設視角：呼叫 view 的 reset_camera，方塊狀態與播放位置不變。"""
+    window = solved_window
+    window.next_button.click()
+    assert window.player is not None
+    index = window.player.index
+    state = window.view.model.facelets()
+    window.reset_view_button.click()
+    assert window.view.camera_resets == 1
+    assert window.player.index == index
+    assert window.view.model.facelets() == state

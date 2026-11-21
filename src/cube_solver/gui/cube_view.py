@@ -15,23 +15,20 @@ from dataclasses import dataclass
 import numpy as np
 import pyqtgraph.opengl as gl
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QVector3D
 
+from cube_solver.colors.scheme import RGBA, STANDARD, ColorScheme
 from cube_solver.gui.cube_model import CubeModel, Vec, turn_for
 
-COLORS: dict[str, tuple[float, float, float, float]] = {
-    "U": (0.97, 0.97, 0.97, 1.0),  # 白
-    "R": (0.80, 0.08, 0.12, 1.0),  # 紅
-    "F": (0.05, 0.62, 0.28, 1.0),  # 綠
-    "D": (1.00, 0.84, 0.00, 1.0),  # 黃
-    "L": (1.00, 0.50, 0.05, 1.0),  # 橘
-    "B": (0.05, 0.32, 0.80, 1.0),  # 藍
-}
+Rgba = tuple[float, float, float, float]
 INNER = (0.08, 0.08, 0.08, 1.0)
 """小方塊內側（沒有貼紙）的顏色。"""
 HALF = 0.47
 """小方塊的半邊長；小於 0.5，讓相鄰小方塊之間有一點縫隙。"""
 FRAME_MS = 16
 """動畫每一格的間隔（約 60 fps）。"""
+DEFAULT_CAMERA = {"distance": 9, "elevation": 28, "azimuth": -60}
+"""預設視角：可以同時看到上、前、右三面。「重設視角」回到這裡。"""
 
 _DIRECTIONS: tuple[Vec, ...] = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 _AXES_GL = ((1, 0, 0), (0, 0, 1), (0, -1, 0))
@@ -48,6 +45,11 @@ class _Animation:
     duration: float
     after: CubeModel
     done: Callable[[], None]
+
+
+def face_rgba(scheme: ColorScheme) -> dict[str, Rgba]:
+    """面代號 → 繪圖顏色。貼紙記的是「原本屬於哪一面」，換配色只要換這張對照表。"""
+    return {face: RGBA[color] for face, color in scheme.faces.items()}
 
 
 def to_gl(v: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -79,7 +81,7 @@ class CubeView(gl.GLViewWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setCameraPosition(distance=9, elevation=28, azimuth=-60)
+        self.reset_camera()
         self.setBackgroundColor((38, 38, 42))
         self.setMinimumSize(360, 360)
         self._vertices, self._faces = _cube_mesh()
@@ -101,11 +103,10 @@ class CubeView(gl.GLViewWidget):
                     self._items[(x, y, z)] = item
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
-        self._anim: (
-            tuple[Callable[[float], None], float, float, CubeModel, Callable[[], None]] | None
-        )
-        self._anim = None
-        self.set_model(CubeModel())
+        self._anim: _Animation | None = None
+        self._colors = face_rgba(STANDARD)
+        self._model = CubeModel()
+        self.set_model(self._model)
 
     # ── 靜態顯示 ──────────────────────────────────────────────────
 
@@ -113,10 +114,11 @@ class CubeView(gl.GLViewWidget):
         """立刻顯示某個狀態（沒有動畫）；進行中的動畫會被取消。"""
         self._timer.stop()
         self._anim = None
+        self._model = model.copy()  # 換配色時要用目前的狀態重畫
         for pos, stickers in model.cubies().items():
             colors = []
             for direction in _DIRECTIONS:
-                color = COLORS[stickers[direction]] if direction in stickers else INNER
+                color = self._colors[stickers[direction]] if direction in stickers else INNER
                 colors += [color, color]  # 每面 2 個三角形
             item = self._items[pos]
             item.setMeshData(
@@ -124,6 +126,16 @@ class CubeView(gl.GLViewWidget):
             )
             item.resetTransform()
             item.translate(*to_gl(pos))
+
+    def set_colors(self, scheme: ColorScheme) -> None:
+        """換顏色配置並用目前的狀態重畫（方塊狀態不變）。"""
+        self._colors = face_rgba(scheme)
+        self.set_model(self._model)
+
+    def reset_camera(self) -> None:
+        """視角回到預設方位：旋轉、縮放與平移都還原，不影響方塊狀態與動畫。"""
+        self.opts["center"] = QVector3D(0, 0, 0)
+        self.setCameraPosition(**DEFAULT_CAMERA)
 
     # ── 動畫 ──────────────────────────────────────────────────────
 

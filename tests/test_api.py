@@ -114,3 +114,37 @@ def test_notation_aliases_reload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert api.notation_aliases()["chinese"] == {"右上": ("R", "U")}
     preset.write_text('name: chinese\naliases:\n  右: "R"\n', encoding="utf-8")
     assert api.notation_aliases()["chinese"] == {"右": ("R",)}
+
+
+# ── 不套用 hold（自訂顏色配置：以使用者的拿法求解） ──────────────
+
+
+def test_use_hold_false_cfop() -> None:
+    """不套用 hold：CFOP 不以 z2 開頭，十字做在目前的 D 面，整個解法能復原。"""
+    scramble = "R U F' D2 L B'"
+    sol = api.solve(scramble, "cfop", use_hold=False)
+    assert not sol.stages[0].moves_standard.startswith("z2")
+    cross = api.parse_state(f"{scramble} {sol.stages[0].moves_standard}").cube
+    d_edges = [4, 5, 6, 7]  # DR DF DL DB
+    assert all(cross.ep[i] == i and cross.eo[i] == 0 for i in d_edges)
+    moves = " ".join(s.moves_standard for s in sol.stages)
+    assert api.parse_state(f"{scramble} {moves}").cube.is_solved()
+
+
+def test_use_hold_true_is_default() -> None:
+    """預設照常套用 hold：CFOP 以 z2 開頭。"""
+    sol = api.solve("R U F' D2 L B'", "cfop")
+    assert sol.stages[0].moves_standard.startswith("z2")
+
+
+def test_use_hold_no_effect_without_hold() -> None:
+    """沒有 hold 的解法（optimal）不受 use_hold 影響。"""
+    scramble = "R U F' D2 L B' R2 U'"
+    a = api.solve(scramble, "optimal", strategy="kociemba", use_hold=True)
+    b = api.solve(scramble, "optimal", strategy="kociemba", use_hold=False)
+    assert [s.moves_standard for s in a.stages] == [s.moves_standard for s in b.stages]
+
+
+def test_method_has_hold() -> None:
+    assert api.method_has_hold("cfop") is True
+    assert api.method_has_hold("optimal") is False

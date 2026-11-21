@@ -98,6 +98,7 @@ cube-solver/
 │   ├── search/               # IDA*、moveset、reachability、kociemba、optimal
 │   ├── engine/               # 通用階段引擎：stage、coord_builder、pdb_builder、runner
 │   ├── methods/presets/      # lbl.yaml、cfop.yaml、roux.yaml、optimal.yaml
+│   ├── colors/               # 顏色配置（拿法）：scheme.py、presets/*.yaml
 │   ├── api.py                # solve()、random_scramble()
 │   └── gui/                  # 主視窗、3D view、播放邏輯、顯示模型、啟動進度、設定
 ├── data/                     # 開發時可用 DATA_DIR=./data 存表（gitignore）
@@ -124,6 +125,7 @@ M1～M8 已在導入 OpenSpec 前完成，各自的驗收條件已轉成 `opensp
 | change | 內容 |
 | --- | --- |
 | `desktop-app` | 網頁版與 Docker 換成 PySide6 桌面程式、PyInstaller 打包 |
+| `custom-colors-and-reset-view` | 自訂顏色配置（拿法，自訂時不套用解法的 hold）、重設視角按鈕 |
 
 ## 4. 待確認事項
 

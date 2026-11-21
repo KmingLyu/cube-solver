@@ -126,6 +126,7 @@ def solve(
     allow_rotations: bool = False,
     strategy: str = "ida",
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    use_hold: bool = True,
 ) -> Solution:
     """求解。
 
@@ -137,6 +138,8 @@ def solve(
         allow_rotations: 允許用 x/y/z 把被禁止的面轉到允許的位置。
         strategy: `ida`（預設）或 `kociemba`，只影響 `solve: all` 的階段。
         timeout_s: 秒數上限。
+        use_hold: 是否套用解法的 `hold`（例如白色朝下的 z2）。使用者以自訂顏色配置
+            說明了自己的拿法時傳 False：不加整顆轉動，各段目標以目前的拿法解讀。
 
     Raises:
         InvalidInputError: 輸入不合法（介面顯示原因）。
@@ -154,7 +157,9 @@ def solve(
     cube = parsed.cube
     solve_frame = parsed.frame
     search_frame = parsed.frame
-    if m.hold:
+    # 不套用 hold 時，就當作這個解法沒有 hold：以使用者目前的拿法直接求解
+    apply_hold = use_hold and bool(m.hold)
+    if apply_hold:
         solve_frame = hold_frame(m)
         search_frame = frames.IDENTITY
         cube = to_hold_view(cube, solve_frame)
@@ -184,7 +189,7 @@ def solve(
     # 搜尋結果換回以中心塊為準的面轉，後面統一用 solve_frame 換成使用者的稱呼
     core_stages = [
         [Move.from_face_power(solve_frame.index(mv.face), mv.power) for mv in o.moves]
-        if m.hold
+        if apply_hold
         else o.moves
         for o in run.stages
     ]
@@ -381,6 +386,11 @@ def notation_aliases() -> dict[str, dict[str, tuple[str, ...]]]:
             alias: seq for alias, seq in notes.aliases.items() if notes.supported(alias)
         }
     return result
+
+
+def method_has_hold(method_id: str) -> bool:
+    """解法是否有 `hold`（開始前的整顆轉動）；介面切換顏色配置時用來判斷要不要重新求解。"""
+    return bool(load_method(method_id).hold)
 
 
 def optimal_method_ids() -> list[str]:

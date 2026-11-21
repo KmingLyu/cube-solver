@@ -131,3 +131,31 @@ def test_hold_view_matches_relabelled_moves(token: str) -> None:
     for m in ALL_MOVES:
         held = Move.from_face_power(f[m.face], m.power)
         assert api.to_hold_view(CubieCube().apply(m), f) == CubieCube().apply(held)
+
+
+SCRAMBLES_WITHOUT_HOLD = 20
+
+
+def _check_method_without_hold(method_id: str, cube: CubieCube) -> None:
+    """不套用 hold：解法不含整顆轉動，各段目標直接以目前的拿法檢查。"""
+    from cube_solver.engine.coord_builder import target_met
+
+    sol = api.solve(cube, method_id, use_hold=False)
+    assert sol.complete
+    assert sol.rotations == 0
+    m = api.load_method(method_id)
+    done: list = []
+    for stage, result in zip(m.stages, sol.stages, strict=True):
+        cube = cube.apply_moves(standard.parse(result.moves_standard))
+        done.append(stage.target)
+        assert target_met(cube, merge_items(list(reversed(done)))), f"{stage.name} 後目標不成立"
+    assert cube.is_solved()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("method_id", ["lbl", "cfop", "roux"])
+def test_random_scrambles_without_hold(method_id: str) -> None:
+    """自訂顏色配置時不套用 hold：20 個隨機打亂全部解開，每段結束時目標在目前的拿法下成立。"""
+    rng = random.Random(f"no-hold-{method_id}")
+    for _ in range(SCRAMBLES_WITHOUT_HOLD):
+        _check_method_without_hold(method_id, random_cube(rng))

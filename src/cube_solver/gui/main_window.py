@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from cube_solver import api
+from cube_solver.colors import scheme
 from cube_solver.errors import CubeSolverError
 from cube_solver.gui.cube_model import CubeModel
 from cube_solver.gui.player import MAX_SPEED, MIN_SPEED, Player
@@ -55,6 +56,8 @@ class SolveRequest:
     strategy: str
     facelets: str | None
     """facelet 輸入時為該字串，播放起點直接用它。"""
+    use_hold: bool = True
+    """是否套用解法的 hold；選自訂顏色配置時為 False（以使用者的拿法求解）。"""
 
     def run(self) -> api.Solution:
         """呼叫核心求解（在背景執行緒執行）。"""
@@ -65,6 +68,7 @@ class SolveRequest:
             allowed_moves=self.allowed_moves,
             allow_rotations=self.allow_rotations,
             strategy=self.strategy,
+            use_hold=self.use_hold,
         )
 
 
@@ -78,6 +82,10 @@ class CubeViewLike(Protocol):
     ) -> None: ...
 
     def is_animating(self) -> bool: ...
+
+    def set_colors(self, color_scheme: scheme.ColorScheme) -> None: ...
+
+    def reset_camera(self) -> None: ...
 
 
 class MainWindow(QMainWindow):
@@ -111,6 +119,26 @@ class MainWindow(QMainWindow):
     # ── 版面 ──────────────────────────────────────────────────────
 
     def _build_widgets(self) -> None:
+        # 拿法：顏色配置決定每個方向是什麼顏色；自訂配置時解法以這個拿法求解
+        self.color_combo = QComboBox()
+        self.color_message = QLabel()
+        self.color_message.setStyleSheet("color: #c62828")
+        self.color_message.setWordWrap(True)
+        self.color_message.hide()
+        color_box = QGroupBox("拿法與顏色")
+        color_layout = QVBoxLayout(color_box)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("顏色配置"))
+        row.addWidget(self.color_combo, 1)
+        color_layout.addLayout(row)
+        color_hint = QLabel(
+            "「標準」為白上綠前，解法照常套用預設拿法；自訂配置時打亂與解法都用你的拿法。"
+        )
+        color_hint.setWordWrap(True)
+        color_hint.setStyleSheet("color: gray")
+        color_layout.addWidget(color_hint)
+        color_layout.addWidget(self.color_message)
+
         # 記號設定：轉動記號與解法顯示方式放在一起（同屬「記號」）
         self.notation_combo = QComboBox()
         self.display_buttons = QButtonGroup(self)
@@ -185,6 +213,7 @@ class MainWindow(QMainWindow):
         self.message_label.setWordWrap(True)
 
         controls = QVBoxLayout()
+        controls.addWidget(color_box)
         controls.addWidget(notation_box)
         controls.addWidget(self.input_tabs)
         settings_row = QHBoxLayout()
@@ -222,6 +251,10 @@ class MainWindow(QMainWindow):
             buttons.addWidget(button)
         self.step_label = QLabel()
         buttons.addWidget(self.step_label, 1, Qt.AlignmentFlag.AlignRight)
+        # 重設視角與方塊狀態無關，放在播放按鈕之外
+        self.reset_view_button = QPushButton("重設視角")
+        self.reset_view_button.setToolTip("把滑鼠旋轉過的視角回到預設方位")
+        buttons.addWidget(self.reset_view_button)
         # 分段時間軸：每段一個按鈕，寬度依步數
         self.timeline = QHBoxLayout()
         self.timeline.setSpacing(2)
@@ -278,6 +311,25 @@ class MainWindow(QMainWindow):
         display = self._settings.display
         for button in self.display_buttons.buttons():
             button.setChecked(button.property("mode") == display)
+        self._load_color_schemes()
+
+    def _load_color_schemes(self) -> None:
+        """顏色配置選單：標準 ＋ 各 preset；還原上次的選擇（不存在或不合法時用標準）。"""
+        self.color_combo.addItem(scheme.STANDARD.name, scheme.STANDARD_ID)
+        for scheme_id in scheme.list_schemes():
+            try:
+                label = scheme.load(scheme_id).name
+            except CubeSolverError:
+                label = scheme_id  # 內容有誤仍列出，選取時再說明原因
+            self.color_combo.addItem(label, scheme_id)
+        saved = self._settings.color_scheme
+        try:
+            current = scheme.get(saved)
+        except CubeSolverError:
+            current = scheme.STANDARD
+        self._color_scheme = current.id
+        self.color_combo.setCurrentIndex(self.color_combo.findData(current.id))
+        self._view.set_colors(current)
 
     def _connect(self) -> None:
         self.notation_combo.currentIndexChanged.connect(self._on_notation_changed)
@@ -290,6 +342,8 @@ class MainWindow(QMainWindow):
         self.next_button.clicked.connect(self.step_forward)
         self.end_button.clicked.connect(self.to_end)
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
+        self.color_combo.currentIndexChanged.connect(self._on_color_scheme_changed)
+        self.reset_view_button.clicked.connect(self.reset_view)
 
     # ── 狀態 ──────────────────────────────────────────────────────
 
@@ -301,6 +355,8 @@ class MainWindow(QMainWindow):
     def _update_solve_enabled(self) -> None:
         busy = self._thread is not None
         self.solve_button.setEnabled(self._tables_ready and not busy)
+        # 求解中不能換配置：結果的拿法要與畫面一致
+        self.color_combo.setEnabled(not busy)
         self.random_button.setEnabled(self._tables_ready)
         if not self._tables_ready:
             self._show_message("表尚未就緒，完成前無法求解。")
@@ -363,6 +419,50 @@ class MainWindow(QMainWindow):
             self.scramble_edit.setPlainText(converted)
         self._render_stages()
 
+    # ── 顏色配置與視角 ────────────────────────────────────────────
+
+    @property
+    def color_scheme(self) -> str:
+        """目前的顏色配置 id（`standard` 為標準配置）。"""
+        return self._color_scheme
+
+    def _on_color_scheme_changed(self, index: int) -> None:
+        new_id = str(self.color_combo.itemData(index))
+        if new_id == self._color_scheme:
+            return
+        try:
+            new = scheme.get(new_id)  # 每次重新讀檔，修改 YAML 後即時生效
+        except CubeSolverError as e:
+            # 不合法：說明原因，保留原本的選擇
+            self.color_message.setText(self._format_error(e))
+            self.color_message.show()
+            self.color_combo.blockSignals(True)
+            self.color_combo.setCurrentIndex(self.color_combo.findData(self._color_scheme))
+            self.color_combo.blockSignals(False)
+            return
+        self.color_message.hide()
+        # 「標準」照常套用解法的 hold、自訂配置不套用；兩者互換代表拿法改變
+        hold_changed = (self._color_scheme == scheme.STANDARD_ID) != (new_id == scheme.STANDARD_ID)
+        self._color_scheme = new_id
+        self._settings.color_scheme = new_id
+        if hold_changed and self.solution is not None and api.method_has_hold(self.solution.method):
+            self._clear_solution("顏色配置改變了拿法，請重新求解。")
+        self._view.set_colors(new)
+
+    def _clear_solution(self, message: str) -> None:
+        """清除解法、播放器與時間軸，畫面回到復原狀態。"""
+        self.solution = None
+        self.player = None
+        self._render_stages()
+        self._build_timeline()
+        self._view.set_model(CubeModel())
+        self._update_playback_enabled()
+        self._show_message(message)
+
+    def reset_view(self) -> None:
+        """視角回到預設方位；方塊狀態與播放位置不變。"""
+        self._view.reset_camera()
+
     def _on_display_changed(self) -> None:
         self._settings.display = self.display_mode()
         self._render_stages()
@@ -396,6 +496,7 @@ class MainWindow(QMainWindow):
             allow_rotations=self.rotations_check.isChecked(),
             strategy=str(self.strategy_combo.currentData()),
             facelets=facelets,
+            use_hold=self._color_scheme == scheme.STANDARD_ID,
         )
         self._request = request
         thread = FunctionThread(lambda _t: request.run())
