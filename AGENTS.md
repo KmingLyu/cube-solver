@@ -2,25 +2,27 @@
 
 本專案是 3x3 魔術方塊自動求解器（Python 演算法 + FastAPI + cubing.js 3D 動畫）。
 
-**完整規格在 [`docs/spec.md`](docs/spec.md)，它是唯一的規格來源。開始任何工作前先讀它。**
+**規格用 OpenSpec 管理：[`openspec/specs/`](openspec/specs/) 是唯一的規格來源，開始任何工作前先讀相關的 capability。**
+架構總覽、名詞、里程碑歷史與待確認事項在 [`docs/architecture.md`](docs/architecture.md)（不含規範性需求）。
 
 ## 工作方式
 
-- 一次只做一個里程碑（見 spec 第 8 節），依 M1 → M8 順序
+- 所有變更都以 OpenSpec change 進行，一次只做一個 change
 - 規格沒寫的事先問使用者，不自行發揮
-- 每個里程碑：
-  1. 讀對應的 FR / NFR 與驗收條件，列出要改的檔案與介面，給使用者確認
-  2. 先寫測試（驗收條件 → pytest），再實作
+- 每個 change：
+  1. `/opsx:propose <名稱>` 產生 proposal、design、tasks 與差異規格（`ADDED` / `MODIFIED` / `REMOVED Requirements`），給使用者確認後才實作
+  2. `/opsx:apply` 實作：先寫測試（Scenario → pytest），再寫程式
   3. `uv run pytest` 與 `ruff check` 全綠才算完成
-  4. 更新 `README.md`，以及 `docs/spec.md` 中有變動的地方
-  5. 一個里程碑一個 commit，訊息開頭寫編號，例如 `M3: cross stage`
+  4. 更新 `README.md`（必要時也更新 `docs/architecture.md`）
+  5. `/opsx:archive` 把差異併回 `openspec/specs/`，並確認 `openspec validate --all --strict` 通過
+  6. 一個 change 一個 commit，訊息開頭寫 change 名稱，例如 `desktop-app: PySide6 介面`
 
 ## 程式風格
 
 - Python 3.12、全面 type hints、公開函式寫 docstring
 - 註解與 docstring 用繁體中文，識別字用英文
 - 可讀性優先（使用者藉此學習 Python）：演算法關鍵步驟註解說明「為什麼」
-- 格式與 lint 用 ruff；不引入 spec 未列的套件，需要時先問
+- 格式與 lint 用 ruff；不引入 `openspec/specs/architecture` 未列的套件，需要時先問
 
 ## 架構原則
 
@@ -43,4 +45,6 @@ uv run cube-solver --dev    # 開發模式，自動 reload
 uv run pytest               # 測試
 ruff check                  # lint
 docker compose up -d        # Docker 啟動
+openspec list               # 進行中的 change
+openspec validate --all --strict   # 檢查規格格式
 ```

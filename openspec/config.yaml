@@ -1,0 +1,22 @@
+schema: spec-driven
+
+context: |
+  Language: Traditional Chinese (zh-TW)
+  All artifacts must be written in Traditional Chinese (zh-TW).
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  專案：3x3 魔術方塊自動求解器。Python 3.12、uv 管理套件，numpy / numba 加速搜尋。
+  開發規範、架構原則與禁止事項見 AGENTS.md；架構總覽與名詞見 docs/architecture.md。
+  核心（src/cube_solver/ 除介面層外）不得 import 任何介面套件，介面只透過 api.py 使用演算法。
+  解法只是資料（methods/presets/*.yaml），engine/、search/、core/ 不得出現解法名稱。
+
+rules:
+  proposal:
+    - 寫明不在範圍內的事項
+    - 需要新套件時列出套件名稱與理由，等使用者同意
+  specs:
+    - 每個 Scenario 都要能寫成 pytest，或明確標示為手動驗收
+  tasks:
+    - 先寫測試（Scenario → pytest）再實作
+    - 最後一組任務固定為：uv run pytest、uv run ruff check .、更新 README.md、openspec validate --all --strict
+    - 不得修改或刪除已通過的測試；若需求移除導致測試失去對象，在 tasks 中寫明改寫成哪些等價測試

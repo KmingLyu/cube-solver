@@ -1,6 +1,6 @@
 # cube-solver
 
-3x3 魔術方塊自動求解器：Python 演算法 + FastAPI + cubing.js 3D 動畫。完整規格見 [`docs/spec.md`](docs/spec.md)。
+3x3 魔術方塊自動求解器：Python 演算法 + FastAPI + cubing.js 3D 動畫。規格見 [`openspec/specs/`](openspec/specs/)，架構總覽見 [`docs/architecture.md`](docs/architecture.md)。
 
 - **整體最佳解**：Korf 的 IDA* + pattern database，保證最少步數（HTM）
 - **近似最佳解**：Kociemba 二階段法，隨機狀態約數毫秒、≤ 21 步
