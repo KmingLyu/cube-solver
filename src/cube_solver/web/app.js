@@ -1,9 +1,13 @@
 // 前端進入點：輸入打亂 → POST /solve → 用 cubing.js 的 <twisty-player> 播放解法。
 // "cubing/..." 這些模組名稱由 cubing-loader.js 產生的 import map 對應到鎖定版本的網址。
+import { collapseNotation, translateNotation } from "./notation.js";
 
 const $ = (id) => document.getElementById(id);
 const player = $("player");
 const DISPLAY_KEY = "cube-solver.display";
+const NOTATION_KEY = "cube-solver.notation";
+let notationAliases = { standard: {} };
+let activeNotation = "standard";
 
 let lastSolution = null; // 最近一次的求解結果
 let inputMode = "scramble";
@@ -53,6 +57,16 @@ async function loadMeta() {
       m.stages.length === 1 && m.stages[0] === m.name ? m.name : `${m.name}（${m.stages.join(" → ")}）`;
     fillSelect($("method"), meta.methods.map((m) => [m.id, methodLabel(m)]));
     fillSelect($("notation"), meta.notations.map((n) => [n, n === "standard" ? "標準記號" : n]));
+    notationAliases = meta.notation_aliases;
+    try {
+      const saved = localStorage.getItem(NOTATION_KEY);
+      if (meta.notations.includes(saved)) activeNotation = saved;
+    } catch {
+      // 瀏覽器不允許儲存設定時，使用標準記號。
+    }
+    $("notation").value = activeNotation;
+    $("notation").disabled = false;
+    $("random").disabled = false;
     $("method").value = meta.methods.some((m) => m.id === "cfop") ? "cfop" : meta.methods[0]?.id;
     const badge = $("tables-status");
     badge.textContent = meta.tables_ready ? "表已就緒" : "表建立中…";
@@ -90,6 +104,7 @@ function bindEvents() {
     tab.addEventListener("click", () => setInputMode(tab.dataset.input)),
   );
   $("random").addEventListener("click", randomScramble);
+  $("notation").addEventListener("change", changeNotation);
   $("solve").addEventListener("click", solve);
   $("speed").addEventListener("input", () => {
     const v = Number($("speed").value);
@@ -106,6 +121,28 @@ function bindEvents() {
       renderStages(); // 切換顯示不需要重新求解
     }),
   );
+}
+
+function changeNotation() {
+  const next = $("notation").value;
+  try {
+    // 先用舊設定展開，再用新設定收合，保持打亂狀態完全相同。
+    $("scramble").value = translateNotation(
+      $("scramble").value, notationAliases[activeNotation], notationAliases[next],
+    );
+    activeNotation = next;
+    $("notation-message").hidden = true;
+    try {
+      localStorage.setItem(NOTATION_KEY, next);
+    } catch {
+      // 設定僅在這次頁面有效。
+    }
+    renderStages();
+  } catch (err) {
+    $("notation").value = activeNotation;
+    $("notation-message").textContent = err.message;
+    $("notation-message").hidden = false;
+  }
 }
 
 function setInputMode(mode) {
@@ -146,7 +183,10 @@ async function randomScramble() {
       scramble = randomMoveScramble(25);
     }
     setInputMode("scramble");
-    $("scramble").value = scramble;
+    $("scramble").value = translateNotation(scramble, {}, notationAliases[activeNotation]);
+    $("notation-message").hidden = true;
+  } catch (err) {
+    showMessage(`無法產生打亂：${err.message}`, true);
   } finally {
     $("random").disabled = false;
   }
@@ -252,8 +292,11 @@ function renderStages() {
       head.className = "stage-head";
       head.textContent = `${stage.name}（${stage.length} 步）`;
       li.append(head);
+      const custom = collapseNotation(
+        stage.moves_standard.trim().split(/\s+/).filter(Boolean), notationAliases[activeNotation],
+      );
       const lines =
-        mode === "custom" ? [stage.moves] : mode === "standard" ? [stage.moves_standard] : [stage.moves, stage.moves_standard];
+        mode === "custom" ? [custom] : mode === "standard" ? [stage.moves_standard] : [custom, stage.moves_standard];
       // 兩者相同時只顯示一行
       for (const line of [...new Set(lines)]) {
         const code = document.createElement("code");

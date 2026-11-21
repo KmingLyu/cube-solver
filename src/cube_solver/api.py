@@ -328,6 +328,17 @@ def notation_names() -> list[str]:
     return [mapping.STANDARD, *mapping.list_notations()]
 
 
+def notation_aliases() -> dict[str, dict[str, tuple[str, ...]]]:
+    """提供前端可顯示的代號對照；每次讀取 YAML，略過不支援的轉法。"""
+    result: dict[str, dict[str, tuple[str, ...]]] = {mapping.STANDARD: {}}
+    for name in mapping.list_notations():
+        notes = mapping.load(name)
+        result[name] = {
+            alias: seq for alias, seq in notes.aliases.items() if notes.supported(alias)
+        }
+    return result
+
+
 def optimal_method_ids() -> list[str]:
     """可證明最短的解法 id：只有一段，且那段是整顆復原（`solve: all`）。"""
     return [m.id for m in _all_methods() if len(m.stages) == 1 and m.stages[0].solve_all]

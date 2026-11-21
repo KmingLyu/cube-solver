@@ -56,7 +56,7 @@ main {
   padding: 12px 16px 32px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-  grid-template-areas: "inputs viewer" "result viewer";
+  grid-template-areas: "notation notation" "inputs viewer" "result viewer";
   gap: 16px;
   align-items: start;
 }
@@ -65,8 +65,23 @@ main {
 .viewer { grid-area: viewer; position: sticky; top: 12px; }
 .result { grid-area: result; }
 
+.notation-settings {
+  grid-area: notation;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 4px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.notation-control { display: flex; align-items: center; gap: 10px; }
+.notation-control > label, .control-label { font-weight: 600; white-space: nowrap; font-size: 0.92rem; }
+.notation-control select { max-width: 16em; }
+.notation-hint { margin: 0; flex: 1 1 280px; color: var(--muted); font-size: 0.85rem; }
+.notation-settings .message { flex-basis: 100%; }
+
 @media (max-width: 820px) {
-  main { grid-template-columns: 1fr; grid-template-areas: "inputs" "viewer" "result"; }
+  main { grid-template-columns: 1fr; grid-template-areas: "notation" "inputs" "viewer" "result"; }
   .viewer { position: static; }
 }
 
@@ -143,6 +158,8 @@ twisty-player { width: 100%; height: min(60vh, 520px); }
 .speed { justify-content: flex-end; color: var(--muted); }
 
 .timeline { display: flex; gap: 3px; min-height: 2.2em; }
+/* 時間軸緊貼播放器進度列：抵銷面板的 16px 間距，讓兩者讀成同一組 */
+.viewer twisty-player + .timeline { margin-top: -12px; }
 .segment {
   flex: 1 1 0;
   min-width: 0;
@@ -153,7 +170,6 @@ twisty-player { width: 100%; height: min(60vh, 520px); }
   font-size: 0.85rem;
 }
 
-.result-head { justify-content: space-between; }
 .display { display: flex; gap: 10px; flex-wrap: wrap; }
 .summary { margin: 0; color: var(--muted); font-size: 0.9rem; }
 

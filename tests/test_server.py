@@ -72,6 +72,28 @@ def test_meta_optimal_methods(client: TestClient) -> None:
     assert data["optimal_methods"] == ["optimal"]
 
 
+def test_meta_notation_aliases(client: TestClient) -> None:
+    """前端取得可用代號，用於隨機打亂與現有解法的記號切換。"""
+    data = client.get("/meta").json()
+    assert data["notation_aliases"]["standard"] == {}
+    assert data["notation_aliases"]["mine"]["Sx"] == ["R", "U", "R'", "U'"]
+    assert "Mx" not in data["notation_aliases"]["mine"]
+
+
+def test_meta_reloads_notation_aliases(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """修改 YAML 後重新取得設定，就能讀到新代號，不需要重啟。"""
+    from cube_solver.notation import mapping
+
+    preset = tmp_path / "chinese.yaml"
+    preset.write_text('name: chinese\naliases:\n  右上: "R U"\n', encoding="utf-8")
+    monkeypatch.setattr(mapping, "PRESET_DIR", tmp_path)
+    assert client.get("/meta").json()["notation_aliases"]["chinese"] == {"右上": ["R", "U"]}
+    preset.write_text('name: chinese\naliases:\n  右: "R"\n', encoding="utf-8")
+    assert client.get("/meta").json()["notation_aliases"]["chinese"] == {"右": ["R"]}
+
+
 def _web_text() -> str:
     """把 web/ 下所有 html/js 文字串起來，方便檢查。"""
     files = [*WEB_DIR.glob("*.html"), *WEB_DIR.glob("*.js")]

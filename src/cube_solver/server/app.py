@@ -65,6 +65,7 @@ def create_app() -> FastAPI:
             "methods": api.method_infos(),
             "optimal_methods": api.optimal_method_ids(),
             "notations": api.notation_names(),
+            "notation_aliases": api.notation_aliases(),
             "moves": MOVE_NAMES,
             "tables_ready": api.tables_ready(),
         }

@@ -17,6 +17,23 @@
   </header>
 
   <main>
+    <section class="notation-settings" aria-label="記號設定">
+      <div class="notation-control">
+        <label for="notation">轉動記號</label>
+        <select id="notation" aria-describedby="notation-hint" disabled></select>
+      </div>
+      <!-- 記號顯示與轉動記號同屬「記號」設定，放在一起（親近原則） -->
+      <div class="notation-control">
+        <span id="display-label" class="control-label">解法顯示</span>
+        <div class="display" role="radiogroup" aria-labelledby="display-label">
+          <label><input type="radio" name="display" value="custom"> 自訂代號</label>
+          <label><input type="radio" name="display" value="standard"> 標準記號</label>
+          <label><input type="radio" name="display" value="both"> 兩者並列</label>
+        </div>
+      </div>
+      <p id="notation-hint" class="notation-hint">套用至打亂輸入、隨機打亂與解法顯示；沒有對應代號的轉法保留標準記號。</p>
+      <p id="notation-message" class="message error" role="status" hidden></p>
+    </section>
     <section class="panel inputs" aria-label="輸入">
       <div class="field">
         <div class="tabs" role="tablist">
@@ -26,7 +43,7 @@
         <div id="input-scramble" class="input-pane">
           <textarea id="scramble" rows="2" spellcheck="false"
             placeholder="例如 R U R' F2 D（可用自訂代號，也可含 x/y/z）"></textarea>
-          <button type="button" id="random" class="secondary">隨機打亂</button>
+          <button type="button" id="random" class="secondary" disabled>隨機打亂</button>
         </div>
         <div id="input-facelets" class="input-pane" hidden>
           <textarea id="facelets" rows="2" spellcheck="false"
@@ -43,9 +60,6 @@
           <option value="ida">IDA*（保證最佳，較慢）</option>
           <option value="kociemba">Kociemba（快速，不保證最佳）</option>
         </select>
-
-        <label for="notation">記號</label>
-        <select id="notation"></select>
       </div>
 
       <details class="restrict">
@@ -68,22 +82,16 @@
         control-panel="bottom-row"
         hint-facelets="none"
       ></twisty-player>
+      <!-- 時間軸是分段式進度條，緊貼播放器進度列；速度屬播放控制，放在其後 -->
+      <div id="timeline" class="timeline" aria-label="分段時間軸"></div>
       <div class="row speed">
         <label>速度 <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1"></label>
         <span id="speed-value">1×</span>
       </div>
-      <div id="timeline" class="timeline" aria-label="分段時間軸"></div>
     </section>
 
     <section class="panel result" aria-label="解法">
-      <div class="row result-head">
-        <h2>解法</h2>
-        <div class="display" role="radiogroup" aria-label="記號顯示">
-          <label><input type="radio" name="display" value="custom"> 自訂代號</label>
-          <label><input type="radio" name="display" value="standard"> 標準記號</label>
-          <label><input type="radio" name="display" value="both"> 兩者並列</label>
-        </div>
-      </div>
+      <h2>解法</h2>
       <p id="summary" class="summary"></p>
       <p id="optimality" class="summary"></p>
       <ol id="stages" class="stages"></ol>
