@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本專案是 3x3 魔術方塊自動求解器（Python 演算法 + FastAPI + cubing.js 3D 動畫）。
+本專案是 3x3 魔術方塊自動求解器：全部用 Python 實作的桌面程式（演算法 + PySide6 介面 + pyqtgraph 3D 動畫），以 PyInstaller 打包成 Mac／Windows 安裝檔。
 
 **規格用 OpenSpec 管理：[`openspec/specs/`](openspec/specs/) 是唯一的規格來源，開始任何工作前先讀相關的 capability。**
 架構總覽、名詞、里程碑歷史與待確認事項在 [`docs/architecture.md`](docs/architecture.md)（不含規範性需求）。
@@ -26,25 +26,27 @@
 
 ## 架構原則
 
-- `src/cube_solver/` 核心不得 import FastAPI 或任何 web 套件
+- `src/cube_solver/` 核心不得 import 介面套件（PySide6、pyqtgraph、OpenGL）；只有 `gui/` 與 `__main__.py` 可以
+- `gui/` 只透過 `api.py` 使用演算法，不直接 import `search/`、`engine/`、`tables/`
 - 核心只認 18 種面轉；記號轉換（自訂代號、x/y/z）全部在 `notation/` 層
 - 解法只是資料：`engine/`、`search/`、`core/` 中不得出現任何解法名稱（如 cfop、roux），也不得有針對特定解法的分支；解法只存在於 `methods/presets/*.yaml`
 
 ## 禁止事項
 
 - 不得修改或刪除已通過的測試來讓新程式通過
-- 不得在 request 處理中建表
+- 不得在求解時建表（表只在啟動階段或 `build-tables` 建立）
 - 不得把 `data/` 或 `.venv` 進版控
-- 效能優化不得改變 `solve()` 與 API 的介面
+- 效能優化不得改變 `solve()` 的介面
 
 ## 常用指令
 
 ```bash
-uv run cube-solver          # 啟動（建表 → server → 開瀏覽器）
-uv run cube-solver --dev    # 開發模式，自動 reload
-uv run pytest               # 測試
-ruff check                  # lint
-docker compose up -d        # Docker 啟動
+uv run cube-solver                # 開啟桌面程式（建表 → 主視窗）
+uv run cube-solver build-tables   # 只建表
+uv run cube-solver --self-test    # 不開視窗的自我測試
+uv run pytest                     # 測試（介面測試用 offscreen，不跳視窗）
+uv run ruff check .               # lint
+bash packaging/build_macos.sh     # Mac 打包（.app、.dmg）
 openspec list               # 進行中的 change
 openspec validate --all --strict   # 檢查規格格式
 ```

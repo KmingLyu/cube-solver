@@ -1,11 +1,15 @@
 """共用的測試工具。"""
 
+import os
 import random
 
 import pytest
 
 from cube_solver.core.cubie import CubieCube, permutation_parity
 from cube_solver.core.moves import Move
+
+# 介面測試不開真的視窗：Qt 用 offscreen 平台（必須在建立 QApplication 之前設定）
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 def random_moves(rng: random.Random, n: int) -> list[Move]:

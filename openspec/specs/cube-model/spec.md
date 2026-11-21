@@ -38,7 +38,7 @@
 
 #### Scenario: 不合法狀態
 - **WHEN** 輸入奇偶不一致、方向和不對或顏色數量錯誤的狀態
-- **THEN** 丟出具名例外並說明是哪一項不合法（HTTP 層回 422）
+- **THEN** 丟出具名例外並說明是哪一項不合法（介面顯示該原因）
 
 ### Requirement: 座標
 `coords.py` SHALL 提供把部分狀態壓成整數 index 的座標函式（corner orientation、edge orientation、cross edges、UD-slice 等），供查表使用。

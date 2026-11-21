@@ -1,0 +1,69 @@
+# PyInstaller 設定：在 Mac 上產出 CubeSolver.app，在 Windows 上產出 CubeSolver/CubeSolver.exe。
+#
+# 用法（在專案根目錄）：
+#   uv run pyinstaller packaging/cube-solver.spec --noconfirm
+#
+# 不能跨平台打包：Mac 版要在 Mac 上打包，Windows 版要在 Windows 上打包。
+
+import os
+import sys
+
+from PyInstaller.utils.hooks import collect_data_files
+
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))  # noqa: F821  （SPECPATH 由 PyInstaller 提供）
+APP_NAME = "CubeSolver"
+
+a = Analysis(  # noqa: F821
+    [os.path.join(SPECPATH, "launcher.py")],  # noqa: F821
+    pathex=[os.path.join(ROOT, "src")],
+    # 解法與記號的 YAML preset 是資料檔，要一起帶走
+    datas=collect_data_files("cube_solver", includes=["**/*.yaml"]),
+    hiddenimports=["pyqtgraph.opengl", "cube_solver.gui.app"],
+    # numba 的 cache=True 需要找得到原始碼檔：cube_solver 以 .py 原始碼收集（不放進壓縮包），
+    # 快取再由 NUMBA_CACHE_DIR 導到使用者資料夾（見 cube_solver/paths.py）
+    module_collection_mode={"cube_solver": "py"},
+    # 用不到的大型模組，排除以縮小體積
+    excludes=[
+        "tkinter",
+        "matplotlib",
+        "IPython",
+        "PySide6.QtWebEngineCore",
+        "PySide6.QtWebEngineWidgets",
+        "PySide6.QtQml",
+        "PySide6.QtQuick",
+        "PySide6.QtMultimedia",
+        "PySide6.Qt3DCore",
+    ],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)  # noqa: F821
+
+exe = EXE(  # noqa: F821
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,  # onedir：程式與函式庫放在資料夾，啟動比單一檔案快
+    name=APP_NAME,
+    console=False,  # 不開終端機視窗
+    # Mac 上執行打包的機器是什麼晶片就打包成什麼（numba 沒有 universal2 版本）
+    target_arch=None,
+)
+
+coll = COLLECT(  # noqa: F821
+    exe,
+    a.binaries,
+    a.datas,
+    name=APP_NAME,
+)
+
+if sys.platform == "darwin":
+    app = BUNDLE(  # noqa: F821
+        coll,
+        name=f"{APP_NAME}.app",
+        bundle_identifier="tw.cubesolver.app",
+        info_plist={
+            "CFBundleDisplayName": "魔術方塊求解器",
+            "CFBundleShortVersionString": "0.1.0",
+            "NSHighResolutionCapable": True,
+        },
+    )

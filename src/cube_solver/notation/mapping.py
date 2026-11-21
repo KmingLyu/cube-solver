@@ -12,6 +12,7 @@ aliases:
 - `expand`：輸入 → 標準記號。代號優先於標準記號（所以可以重新定義任何 token）。
 - `collapse`：標準記號 → 自訂代號，用最長匹配；收不掉的保留標準記號。
   對應到本版不支援的轉法（寬層轉、M/E/S）的代號不用於輸出。
+- `translate`：一段打亂從一種記號換成另一種（介面切換「轉動記號」時用）。
 """
 
 from dataclasses import dataclass
@@ -122,3 +123,29 @@ def collapse(tokens: list[str], notation: Notation | None) -> list[str]:
             result.append(tokens[i])
             i += 1
     return result
+
+
+class NotationConflictError(InvalidInputError):
+    """轉換後無法還原原本的轉法（自訂代號與標準記號同名而產生歧義）。"""
+
+
+def translate(text: str, source: Notation | None, target: Notation | None) -> str:
+    """把一段打亂從 `source` 記號換成 `target` 記號（`None` 代表標準記號）。
+
+    做法：先用 `source` 展開成標準記號，再用 `target` 做最長匹配。
+    最後再用 `target` 展開一次驗證：如果代號跟標準記號同名（例如把 `R` 定義成 `U`），
+    轉出來的文字會被讀成別的轉法；這時寧可報錯，也不能偷偷改變方塊狀態。
+
+    Raises:
+        UnknownTokenError: 有未定義的代號。
+        UnsupportedMoveError: 有本版不支援的轉法。
+        NotationConflictError: 轉換結果無法還原原本的轉法。
+    """
+    tokens = expand(standard.tokenize(text), source)
+    result = collapse(tokens, target)
+    if expand(result, target) != tokens:
+        name = target.name if target is not None else STANDARD
+        raise NotationConflictError(
+            f"記號 {name} 的代號與標準記號衝突，無法完整表示這段打亂，請調整代號名稱"
+        )
+    return " ".join(result)

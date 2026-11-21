@@ -1,69 +1,90 @@
 # cube-solver
 
-3x3 魔術方塊自動求解器：Python 演算法 + FastAPI + cubing.js 3D 動畫。規格見 [`openspec/specs/`](openspec/specs/)，架構總覽見 [`docs/architecture.md`](docs/architecture.md)。
+3x3 魔術方塊自動求解器：全部用 Python 實作的桌面程式（演算法 + PySide6 介面 + 3D 動畫），Mac 與 Windows 都能安裝後直接啟動。規格見 [`openspec/specs/`](openspec/specs/)，架構總覽見 [`docs/architecture.md`](docs/architecture.md)。
 
 - **整體最佳解**：Korf 的 IDA* + pattern database，保證最少步數（HTM）
 - **近似最佳解**：Kociemba 二階段法，隨機狀態約數毫秒、≤ 21 步
 - **分階段解**：LBL、CFOP、Roux，或用 YAML 自訂任何解法，每一段都是該段最佳解
 - **自訂轉法代號**、**限定轉法**（如 `<R,U>`）、**整顆轉動**（x/y/z）
-- 瀏覽器 3D 播放，時間軸依階段分段
+- 3D 方塊播放（滑鼠拖曳旋轉視角），時間軸依階段分段
 
-## 啟動
+## 安裝與啟動（使用者）
 
-第一次啟動會建表（約 1 分鐘，存在 `data/`，約 220 MB），之後直接讀檔。
+- **Mac**：打開 `CubeSolver.dmg`，把 CubeSolver 拖進「應用程式」，再雙擊開啟。
+  安裝檔沒有簽章，第一次開啟要在 App 上按右鍵 →「打開」。
+- **Windows**：執行 `CubeSolver-Setup.exe`，從開始選單開啟。
+  安裝檔沒有簽章，SmartScreen 出現警告時按「其他資訊」→「仍要執行」。
 
-### Windows 一鍵啟動
+不需要事先安裝 Python。第一次啟動會建立查表（約 1 分鐘，約 110 MB），之後直接讀檔、數秒內就能求解。
 
-雙擊 `start.bat`。它會：
+表與設定放在使用者資料夾（不在安裝目錄）：
 
-1. 檢查 [uv](https://docs.astral.sh/uv/)，沒有就自動安裝
-2. `uv sync`：自動下載 Python 3.12 並安裝套件（不需事先安裝 Python）
-3. `uv run cube-solver`：建表 → 啟動 server → 開瀏覽器
+| 系統 | 位置 |
+| --- | --- |
+| Mac | `~/Library/Application Support/CubeSolver` |
+| Windows | `%LOCALAPPDATA%\CubeSolver` |
 
-`start.bat docker` 改用 Docker Compose 啟動。
+刪除這個資料夾即可清除表與設定（下次啟動會重建）。
 
-### macOS / Linux / 已安裝 uv
+## 使用方式
 
-```bash
-uv sync
-uv run cube-solver
-```
+1. 輸入打亂序列（可用自訂代號、可含 x/y/z），或切到「Facelet 字串」分頁輸入 54 字元狀態；也可以按「隨機打亂」
+2. 選擇解法與策略，需要時展開「限定轉法」
+3. 按「求解」：求解在背景進行，視窗仍可操作
+4. 用播放控制（開頭、上一步、播放／暫停、下一步、結尾、速度）或點時間軸的某一段觀看
 
-### Docker Compose
-
-```bash
-docker compose up -d          # 開 http://localhost:8000
-docker compose logs -f        # 看建表進度
-docker compose down -v        # 停止並清除表（下次啟動重建）
-```
-
-表存在 named volume，重建容器不會重建表。image 在 build 時就下載好 cubing.js，斷網也能顯示 3D 方塊。
-開發時可用 `docker compose -f compose.yaml -f compose.dev.yaml up`（bind mount `src/`、自動 reload）。
+時限不在介面上設定，預設 60 秒。
 
 ## 開發
 
+需要 [uv](https://docs.astral.sh/uv/)。
+
 ```bash
-uv run cube-solver --dev          # 程式修改後自動重啟
-uv run cube-solver build-tables   # 只建表
-uv run cube-solver vendor         # 下載 cubing.js 到 web/vendor/（完全離線、隨機狀態打亂）
-uv run pytest                     # 全部測試（含里程碑驗收，約數分鐘）
-uv run pytest -m "not slow"       # 略過大量隨機的驗收測試
-uv run ruff check                 # lint
-uv run ruff format                # 格式化
+uv sync                             # 安裝 Python 3.12 與套件
+uv run cube-solver                  # 開啟桌面程式（第一次會建表）
+uv run cube-solver build-tables     # 只建表，不開視窗
+uv run cube-solver --self-test      # 不開視窗，求解固定打亂並驗證（結束碼 0 = 成功）
+uv run pytest                       # 全部測試（含里程碑驗收，約數分鐘）
+uv run pytest -m "not slow"         # 略過大量隨機的驗收測試
+uv run ruff check                   # lint
+uv run ruff format                  # 格式化
 ```
 
-## 環境變數
+介面測試用 pytest-qt，以 `QT_QPA_PLATFORM=offscreen` 執行，不會跳出視窗。
 
-| 變數 | 本機預設 | Docker | 說明 |
-| --- | --- | --- | --- |
-| `HOST` | `127.0.0.1` | `0.0.0.0` | 監聽位址 |
-| `PORT` | `8000` | `8000` | 本機模式下被佔用時自動改用下一個可用埠 |
-| `OPEN_BROWSER` | `true` | `false` | 啟動後自動開瀏覽器 |
-| `DATA_DIR` | `./data` | `/app/data` | 表的存放位置 |
+### 環境變數
+
+| 變數 | 預設 | 說明 |
+| --- | --- | --- |
+| `DATA_DIR` | 使用者資料夾（見上表） | 表的存放位置；設定檔 `settings.ini` 也放在這裡 |
+| `NUMBA_CACHE_DIR` | 打包後為 `<DATA_DIR>/numba-cache`；開發時為 numba 預設 | numba 編譯快取 |
+
+開發時想沿用專案裡既有的表：`DATA_DIR=./data uv run cube-solver`。
+
+## 打包
+
+PyInstaller 不能跨平台打包：Mac 版在 Mac 上打包，Windows 版在 Windows 上打包。
+
+**Mac**（產出 `dist/CubeSolver.app` 約 240 MB、`dist/CubeSolver.dmg` 約 100 MB）：
+
+```bash
+bash packaging/build_macos.sh
+```
+
+產出的 App 只支援執行打包的那台機器的晶片（Apple Silicon 或 Intel）。
+
+**Windows**（需先安裝 [Inno Setup 6](https://jrsoftware.org/isinfo.php)；產出 `dist\CubeSolver-Setup.exe`）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+```
+
+兩個腳本都會對打包結果執行兩次 `--self-test`（第二次應在數秒內完成，代表表與編譯快取都有沿用）。
+Windows 的打包程式沒有終端機，自我測試失敗時原因寫在資料夾的 `self-test.log`。
 
 ## 在 Python 中使用
 
-核心不依賴 FastAPI，可以直接在 Jupyter 或腳本中使用：
+核心不依賴任何介面套件，可以直接在 Jupyter 或腳本中使用：
 
 ```python
 from cube_solver import api
@@ -78,7 +99,11 @@ api.solve("R U F2 D", "optimal", strategy="kociemba")  # 二階段法
 api.solve("Sx Sx", "cfop", notation="mine")  # 自訂代號
 api.solve("R U R' U R U2 R'", "optimal", allowed_moves="<R,U>")
 api.solve("R U F2 D B", "cfop", allowed_moves="<U,R,F,L>", allow_rotations=True)
+api.random_scramble()  # 隨機狀態打亂（標準記號）
 ```
+
+輸入不合法時丟出 `InvalidInputError` 的子類別（`str(例外)` 為原因；代號錯誤另有 `.token`），
+超時且無解丟出 `SolveTimeoutError`，表未建立丟出 `TablesNotReadyError`。
 
 ## 自訂解法與代號
 
@@ -103,8 +128,8 @@ stages:
 內建的 LBL、CFOP、Roux 都以白色為底。
 新增解法後重新啟動一次，讓它建立需要的表。
 
-**自訂代號**放在 `src/cube_solver/notation/presets/*.yaml`（目前是範例 `mine.yaml`，請改成自己的習慣），
-每次求解都重新讀取，修改後不需重啟：
+**自訂代號**放在 `src/cube_solver/notation/presets/*.yaml`（範例 `mine.yaml`、`keming.yaml`，請改成自己的習慣），
+每次求解或切換記號都重新讀取，修改後不需重啟：
 
 ```yaml
 name: mine
@@ -113,52 +138,21 @@ aliases:
   Sx: "R U R' U'"     # 一對多
 ```
 
-頁面最上方的「轉動記號」設定會套用至打亂輸入、隨機打亂與解法文字，並記住選擇。
+視窗上方的「轉動記號」設定會套用至打亂輸入、隨機打亂與解法文字，並記住選擇。
 選擇自訂代號後，「隨機打亂」會先產生標準轉法，再依對照表做最長匹配；沒有對應的轉法仍顯示標準記號。
 切換設定會轉換目前的打亂與已求出的解法，不改變方塊狀態，也不需要重新求解。
 若輸入含未定義代號，會保留原文字與原設定並提示原因。Facelet 字串不受此設定影響。
-修改 YAML 後重新整理頁面，即可更新前端的代號對照；求解時仍會重新讀取 YAML。
-
-## API
-
-| 方法 | 路徑 | 說明 |
-| --- | --- | --- |
-| GET | `/meta` | 解法、記號、可用代號對照（`notation_aliases`）、轉法清單，表是否就緒 |
-| POST | `/solve` | 求解；`scramble` 與 `facelets` 二擇一 |
-
-```bash
-curl -X POST localhost:8000/solve -H 'content-type: application/json' \
-  -d '{"scramble": "R U R'"'"' F2 D", "method": "cfop"}'
-```
-
-時限不在 UI 上設定，預設 60 秒（`timeout_s` 仍可在 API 或 `api.solve()` 指定）。
-
-狀態碼：200 成功（超時但有部分結果時 `optimal: false` 或 `complete: false`）、408 超時且無解、
-422 輸入不合法（`detail` 說明原因；代號錯誤時 `detail.token` 指出是哪一個）、503 表尚未建立。
-
-## 前端與 cubing.js
-
-前端是純 HTML/JS，不需要 Node。cubing.js 鎖定版本，版本號集中在
-[`src/cube_solver/web/cubing-loader.js`](src/cube_solver/web/cubing-loader.js)；
-它用 import map 從 jsDelivr 載入 npm 套件原本的 ES module（jsDelivr 的 `+esm` 版本會重複打包內部 chunk 而無法渲染，所以不用）。
-
-執行過 `cube-solver vendor` 時改從 `web/vendor/` 載入本地檔。cubing.js 的隨機狀態打亂在 web worker 裡執行，
-而 worker 無法使用 import map、也不能從 CDN 跨網域載入，所以：
-
-- **CDN 模式**：「隨機打亂」改用 25 步隨機轉法
-- **vendor 模式**（含 Docker image）：使用 cubing.js 的隨機狀態打亂
-
-vendor 下來的檔案不進版控（cubing.js 授權為 MPL-2.0 或 GPL-3.0）。
 
 ## 架構
 
 ```text
-web/（瀏覽器）→ server/app.py（FastAPI，只做轉接）→ api.solve()（核心唯一入口）
-                                                    ├── notation/  記號：標準、自訂代號、x/y/z 視角
-                                                    ├── engine/    通用階段引擎：YAML → 座標 → PDB → IDA*
-                                                    ├── search/    IDA*、限定轉法、可解性、Kociemba、Korf
-                                                    ├── tables/    move table、PDB 建立與快取
-                                                    └── core/      CubieCube、facelet、座標
+gui/（PySide6 視窗、pyqtgraph 3D）→ api.py（核心唯一入口）
+                                    ├── notation/  記號：標準、自訂代號、x/y/z 視角
+                                    ├── engine/    通用階段引擎：YAML → 座標 → PDB → IDA*
+                                    ├── search/    IDA*、限定轉法、可解性、Kociemba、Korf
+                                    ├── tables/    move table、PDB 建立與快取
+                                    └── core/      CubieCube、facelet、座標
 ```
 
 解法只是資料：`engine/`、`search/`、`core/` 中沒有任何解法名稱，所有解法都由 YAML 描述。
+`gui/` 只透過 `api.py` 使用演算法；`gui/cube_model.py` 是顯示用的貼紙模型（支援 x/y/z），與核心的 `CubieCube` 交叉驗證。

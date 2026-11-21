@@ -1,7 +1,7 @@
 """核心的具名例外。
 
-server 只要依例外類別對應 HTTP 狀態碼（422 / 408 / 503），不需要知道細節；
-`str(例外)` 就是給使用者看的原因說明。
+介面只要依例外類別決定怎麼呈現，不需要知道細節；
+`str(例外)` 就是給使用者看的原因說明（代號錯誤另有 `token` 指出是哪一個）。
 """
 
 
@@ -9,11 +9,11 @@ class CubeSolverError(Exception):
     """所有求解器例外的基底類別。"""
 
 
-# ── 輸入不合法（HTTP 422）──────────────────────────────────────────
+# ── 輸入不合法──────────────────────────────────────────
 
 
 class InvalidInputError(CubeSolverError):
-    """使用者輸入有誤，對應 HTTP 422。"""
+    """使用者輸入有誤，介面顯示原因。"""
 
 
 class InvalidCubeError(InvalidInputError):
@@ -72,8 +72,8 @@ class MethodError(InvalidInputError):
 
 
 class SolveTimeoutError(CubeSolverError):
-    """超時且沒有任何解，對應 HTTP 408。"""
+    """超時且沒有任何解。"""
 
 
 class TablesNotReadyError(CubeSolverError):
-    """需要的表還沒建立，對應 HTTP 503。request 中不建表。"""
+    """需要的表還沒建立。求解時不建表，表只在啟動階段建立。"""

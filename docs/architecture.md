@@ -7,7 +7,9 @@
 
 ## 1. 概述
 
-本專案是一個 3x3 魔術方塊自動求解器：演算法用 Python，瀏覽器用 3D 動畫播放解法，可以一鍵啟動（uv 或 Docker Compose）。開發採用 SDD（Spec-Driven Development）。
+本專案是一個 3x3 魔術方塊自動求解器：全部用 Python 實作的桌面程式，演算法加上 PySide6 視窗與 pyqtgraph 3D 動畫，以 PyInstaller 打包成 Mac／Windows 安裝檔。開發採用 SDD（Spec-Driven Development）。
+
+2026-11-21 的 `desktop-app` change 把原本的網頁版（FastAPI ＋ cubing.js）與 Docker 換成桌面程式；`web-ui`、`http-api`、`deployment` 三個 capability 隨之移除，由 `desktop-ui`、`desktop-packaging` 取代。
 
 **範圍**
 
@@ -24,16 +26,16 @@
 | FR-3 分階段求解 | `staged-solving` |
 | FR-4 自訂轉法代號 | `custom-notation`、`web-ui`（記號設定） |
 | FR-5 限定轉法 | `move-restriction` |
-| FR-6 3D 動畫播放 | `web-ui` |
-| FR-7 輸入方式 | `web-ui`、`cube-model`（合法性） |
+| FR-6 3D 動畫播放 | `web-ui`（現為 `desktop-ui`） |
+| FR-7 輸入方式 | `web-ui`（現為 `desktop-ui`）、`cube-model`（合法性） |
 | NFR-1、NFR-4、NFR-6 | `architecture` |
-| NFR-2、NFR-3 | `deployment` |
-| NFR-5 | `web-ui` |
+| NFR-2、NFR-3 | `deployment`（現為 `desktop-packaging`） |
+| NFR-5 | `web-ui`（已移除：不再有網頁前端） |
 | NFR-7 | `solve-api` |
-| NFR-8 | `http-api` |
+| NFR-8 | `http-api`（已移除：不再監聽網路埠） |
 | 第 5 節模組規格 | `cube-model`、`custom-notation`、`pruning-tables`、`staged-solving`、`solve-api` |
-| 第 6 節 API 規格 | `http-api` |
-| 第 7 節環境與啟動 | `deployment` |
+| 第 6 節 API 規格 | `http-api`（已移除，改用 `solve-api`） |
+| 第 7 節環境與啟動 | `deployment`（現為 `desktop-packaging`） |
 
 **名詞定義**
 
@@ -49,22 +51,18 @@
 
 ## 2. 系統架構
 
-系統分成三層：瀏覽器只呼叫兩支 API，FastAPI 只做轉接，所有演算法都在不依賴 web 的 Python 核心裡。
+系統分成兩層：桌面介面只透過 `api.py` 使用演算法，所有演算法都在不依賴介面套件的 Python 核心裡。
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
-│ 瀏覽器（web/）                                                │
-│ index.html · app.js · cubing.js twisty-player（3D 動畫）      │
-└──────────────────────────────┬───────────────────────────────┘
-                               │ HTTP / JSON：GET /meta、POST /solve
-┌──────────────────────────────▼───────────────────────────────┐
-│ server/app.py（FastAPI）                                      │
-│ 解析輸入 → 呼叫 solve() → 回傳 JSON；同時 serve web/          │
+│ gui/（PySide6 ＋ pyqtgraph）                                  │
+│ main_window · cube_view（3D）· player · cube_model · startup  │
+│ 求解在背景執行緒（QThread）；numba nogil 期間視窗照常回應     │
 └──────────────────────────────┬───────────────────────────────┘
                                │ solve(state, method, notation, allowed_moves, ...)
-┌ cube_solver 核心（純 Python，不依賴 FastAPI）──────────────────┐
+┌ cube_solver 核心（純 Python，不依賴介面套件）──────────────────┐
 │ ┌───────────────────────────▼──────────────────────────────┐ │
-│ │ api.py — solve() 唯一入口                                 │ │
+│ │ api.py — solve()、random_scramble() 與查詢函式            │ │
 │ └──────┬──────────┬───────────┬───────────┬──────────┬─────┘ │
 │        ▼          ▼           ▼           ▼          ▼       │
 │  notation/    engine/      search/     tables/     core/     │
@@ -73,37 +71,36 @@
 │  frame        preset       Korf 可解性  快取        座標      │
 └───────────────────────────────────────────┬──────────────────┘
                                             ▼
-                                  data/*.npy（表的快取）
+                     <使用者資料夾>/*.npy（表）、numba-cache/、settings.ini
 ```
 
-`api.py` 的 `solve()` 是核心唯一的對外入口；之後要接 CLI、Jupyter 或換掉 FastAPI，都不影響演算法。
+`api.py` 的 `solve()` 是核心唯一的對外入口；之後要接 CLI、Jupyter 或換掉桌面介面，都不影響演算法。
 
 ### 目錄結構
 
 ```text
 cube-solver/
-├── start.bat                 # Windows 一鍵啟動（uv 或 docker）
 ├── pyproject.toml            # Python 3.12、套件、cube-solver 指令入口
 ├── uv.lock / .python-version
-├── Dockerfile / compose.yaml / compose.dev.yaml / .dockerignore
 ├── AGENTS.md                 # agent 規範與開發流程
 ├── openspec/
 │   ├── config.yaml           # OpenSpec 設定（語言、規則）
 │   ├── specs/<capability>/   # 規格：唯一的規格來源
 │   └── changes/              # 進行中的變更；完成後移到 changes/archive/
 ├── docs/architecture.md      # 本文件
+├── packaging/                # PyInstaller 設定、Mac／Windows 打包腳本、Inno Setup 設定
 ├── src/cube_solver/
-│   ├── __main__.py           # 入口：檢查建表 → 啟動 server → 開瀏覽器
+│   ├── __main__.py           # 入口：開視窗、build-tables、--self-test
+│   ├── paths.py              # 資料位置（DATA_DIR／使用者資料夾）與 numba 快取位置
 │   ├── core/                 # CubieCube、facelet、合法性
 │   ├── notation/             # 標準記號、自訂代號 mapping、frame、presets/*.yaml
 │   ├── tables/               # move table、PDB 的存讀與快取
 │   ├── search/               # IDA*、moveset、reachability、kociemba、optimal
 │   ├── engine/               # 通用階段引擎：stage、coord_builder、pdb_builder、runner
 │   ├── methods/presets/      # lbl.yaml、cfop.yaml、roux.yaml、optimal.yaml
-│   ├── api.py                # solve()
-│   ├── server/app.py         # FastAPI
-│   └── web/                  # index.html、app.js、notation.js、style.css
-├── data/                     # 產生的表（gitignore）
+│   ├── api.py                # solve()、random_scramble()
+│   └── gui/                  # 主視窗、3D view、播放邏輯、顯示模型、啟動進度、設定
+├── data/                     # 開發時可用 DATA_DIR=./data 存表（gitignore）
 └── tests/
 ```
 
@@ -120,13 +117,17 @@ M1～M8 已在導入 OpenSpec 前完成，各自的驗收條件已轉成 `opensp
 | M5 分階段解法 | lbl、cfop、roux preset；分段時間軸 | `staged-solving`、`web-ui` |
 | M6 Kociemba | 二階段法、表的自動建立 | `kociemba-solving` |
 | M7 Korf | 角塊與邊塊 PDB、optimal 求解、numba | `optimal-solving` |
-| M8 Docker | `Dockerfile`、`compose.yaml`、`compose.dev.yaml` | `deployment` |
+| M8 Docker | `Dockerfile`、`compose.yaml`、`compose.dev.yaml` | `deployment`（已由 `desktop-app` 移除） |
 
-之後的工作都以 OpenSpec change 進行（見 `AGENTS.md`）。
+之後的工作都以 OpenSpec change 進行（見 `AGENTS.md`）：
+
+| change | 內容 |
+| --- | --- |
+| `desktop-app` | 網頁版與 Docker 換成 PySide6 桌面程式、PyInstaller 打包 |
 
 ## 4. 待確認事項
 
-**時限**：UI 不提供設定；`solve()` 與 `/solve` 的預設為 60 秒（`api.DEFAULT_TIMEOUT_S`）。
+**時限**：介面不提供設定；`solve()` 的預設為 60 秒（`api.DEFAULT_TIMEOUT_S`）。
 CFOP 的 F2L 整段搜尋實測最慢約 29 秒，60 秒留一倍餘裕。最佳解（Korf）對隨機狀態常無法在 60 秒內證明最短，此時回傳 Kociemba 的解並標記 `optimal: false`。
 
 **之後可優化（暫不做，記錄備查）**：
@@ -137,8 +138,7 @@ CFOP 的 F2L 整段搜尋實測最慢約 29 秒，60 秒留一倍餘裕。最佳
   - 加入 additive / 對稱 PDB 等更強的 heuristic
 - [ ] 優化後重新量測 100 個隨機狀態的最慢耗時，把預設時限調回較小的值
 
-**已決定**：本版不支援中間層（M/E/S、寬層轉），以免修改核心定義。支援整顆轉動（x/y/z），全部在 notation 層處理，核心仍只有 18 種面轉。自訂代號與標準記號的顯示在 UI 切換。cubing.js 用 CDN 並鎖定版本，離線需求由選配的 vendor 指令處理。
+**已決定**：本版不支援中間層（M/E/S、寬層轉），以免修改核心定義。支援整顆轉動（x/y/z），全部在 notation 層處理，核心仍只有 18 種面轉。自訂代號與標準記號的顯示在介面切換。3D 顯示用 `gui/cube_model.py` 的貼紙模型（支援 x/y/z），不依賴外部 JavaScript 套件。
 
 - [ ] 提供自訂代號的初版對照表，放進 `notation/presets/mine.yaml`（之後可隨時修改）；目前是範例（Sx、Sl、Su 等）
 - [ ] Roux 的 LSE 是否需要真正的 M 轉？需要的話，在 core 加上中心朝向（24 種），其他模組不受影響
-- [ ] 若要把 vendor 下來的 cubing.js 放進 repo，先確認其授權條款

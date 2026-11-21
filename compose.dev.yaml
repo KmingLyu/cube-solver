@@ -1,8 +1,0 @@
-# 開發用：bind mount 原始碼並自動重啟
-#   docker compose -f compose.yaml -f compose.dev.yaml up
-# 注意：src/ 會蓋掉 image 內的 web/vendor/；需要離線時先在本機執行 uv run cube-solver vendor
-services:
-  cube-solver:
-    command: ["uv", "run", "--no-sync", "cube-solver", "--dev"]
-    volumes:
-      - ./src:/app/src

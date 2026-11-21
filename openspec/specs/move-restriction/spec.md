@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: 允許集合
-`moveset.py` SHALL 解析 `"<R,U>"` 或白名單成 `MoveSet`。實際允許集合 = stage 的轉法 ∩ 使用者指定的轉法；交集為空 MUST 回報錯誤（HTTP 層回 422）。解法中 MUST NOT 出現任何不允許的轉法。
+`moveset.py` SHALL 解析 `"<R,U>"` 或白名單成 `MoveSet`。實際允許集合 = stage 的轉法 ∩ 使用者指定的轉法；交集為空 MUST 回報錯誤（介面顯示原因）。解法中 MUST NOT 出現任何不允許的轉法。
 
 #### Scenario: 限定 R、U
 - **WHEN** 限定 `<R,U>` 求解
@@ -22,7 +22,7 @@
 
 #### Scenario: 不可解狀態快速回報
 - **WHEN** 狀態不在允許轉法生成的群內
-- **THEN** 在 1 秒內回報不可解（HTTP 層回 422）
+- **THEN** 在 1 秒內回報不可解（介面顯示原因）
 
 ### Requirement: 整顆轉動模式
 `allow_rotations: true` 時，系統 SHALL 用 x/y/z 把被禁止的面轉到允許的位置（例如禁用 B 時，B 改寫成 `y2` 加 F）：

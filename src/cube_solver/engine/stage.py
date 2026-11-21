@@ -64,7 +64,7 @@ class Method:
         stages: 依序執行的各段。
         hold: 開始解之前的整顆轉動 token（例如 `("z2",)` 表示白色朝下）；
             各段的塊名與 `moves` 都以轉完之後的拿法稱呼。換算由 api 層（記號層）負責。
-        display_order: 前端選單的排序，小的在前。
+        display_order: 介面選單的排序，小的在前。
     """
 
     id: str

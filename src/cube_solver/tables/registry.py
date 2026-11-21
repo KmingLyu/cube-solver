@@ -1,7 +1,7 @@
 """表的統一載入點：記憶體快取 → 磁碟快取（DATA_DIR）→ 建表。
 
-request 中不建表：求解時只呼叫 `get(..., build=False)`，缺表就丟 TablesNotReadyError。
-建表只在啟動時（`ensure_all`）或 `cube-solver build-tables` 進行。
+求解時不建表：只呼叫 `get(..., build=False)`，缺表就丟 TablesNotReadyError。
+建表只在啟動時或 `cube-solver build-tables` 進行。
 """
 
 import os
@@ -51,7 +51,7 @@ def get(
     Args:
         name: 表名（也是檔名），通常含定義內容的 hash。
         builder: 缺表時用來建表的函式。
-        build: 是否允許建表；request 中一律為 False。
+        build: 是否允許建表；求解時一律為 False。
         progress: 建表時顯示進度的函式。
         describe: 進度訊息中顯示的說明。
         cache: 是否留在記憶體快取（呼叫端自己保存內容時設為 False）。

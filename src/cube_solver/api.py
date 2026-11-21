@@ -1,6 +1,6 @@
 """核心唯一的對外入口：`solve()`。
 
-CLI、Jupyter、FastAPI 都只透過這個模組使用演算法，所以之後換掉介面層也不影響核心。
+桌面介面、CLI、Jupyter 都只透過這個模組使用演算法，所以之後換掉介面層也不影響核心。
 
 一次求解的流程：
 
@@ -10,12 +10,13 @@ CLI、Jupyter、FastAPI 都只透過這個模組使用演算法，所以之後�
 4. 記號層：換回使用者的視角（或用動態規劃插入整顆轉動）→ 收成自訂代號
 """
 
+import random
 import time
 from dataclasses import dataclass, field
 
-from cube_solver.core.cubie import CORNER_NAMES, EDGE_NAMES, CubieCube
+from cube_solver.core.cubie import CORNER_NAMES, EDGE_NAMES, CubieCube, permutation_parity
 from cube_solver.core.facelet import to_cubie
-from cube_solver.core.moves import ALL_MOVES, Move
+from cube_solver.core.moves import ALL_MOVES, MOVE_NAMES, Move, invert
 from cube_solver.engine import runner
 from cube_solver.engine.pdb_builder import get_table, table_name
 from cube_solver.engine.stage import Method, list_method_ids
@@ -25,11 +26,12 @@ from cube_solver.errors import (
     MethodError,
     MoveSetError,
     NotationError,
+    SolveTimeoutError,
     UnsolvableError,
 )
 from cube_solver.notation import frame as frames
 from cube_solver.notation import mapping, standard
-from cube_solver.search import optimal
+from cube_solver.search import kociemba, optimal
 from cube_solver.search.moveset import MoveSet, parse_moveset
 from cube_solver.search.reachability import group_order, is_reachable
 from cube_solver.tables import registry
@@ -38,6 +40,10 @@ from cube_solver.tables.pdb import ProgressFn
 STRATEGIES = ("ida", "kociemba")
 DEFAULT_TIMEOUT_S = 60.0
 """預設時限（秒）。分階段解法實測最慢約 30 秒，留一倍餘裕；之後優化演算法再調小。"""
+MOVE_NAMES: list[str] = list(MOVE_NAMES)
+"""18 種標準面轉（U U2 U' … B'），給介面的限定轉法選項使用。"""
+RANDOM_SCRAMBLE_TIMEOUT_S = 10.0
+"""隨機打亂的 Kociemba 時限；實測平均遠低於 1 秒。"""
 
 
 @dataclass
@@ -67,7 +73,7 @@ class Solution:
     complete: bool = True
     """是否完成所有階段；超時時可能只有前面幾段。"""
     scramble_standard: str | None = None
-    """打亂換算成標準記號（含 x/y/z），前端播放時當作起點；facelet 輸入時為 None。"""
+    """打亂換算成標準記號（含 x/y/z），介面播放時當作起點；facelet 輸入時為 None。"""
 
 
 @dataclass
@@ -133,9 +139,9 @@ def solve(
         timeout_s: 秒數上限。
 
     Raises:
-        InvalidInputError: 輸入不合法（HTTP 422）。
-        SolveTimeoutError: 超時且沒有任何解（HTTP 408）。
-        TablesNotReadyError: 表尚未建立（HTTP 503）。
+        InvalidInputError: 輸入不合法（介面顯示原因）。
+        SolveTimeoutError: 超時且沒有任何解。
+        TablesNotReadyError: 表尚未建立。
     """
     start = time.perf_counter()
     if strategy not in STRATEGIES:
@@ -218,6 +224,44 @@ def solve(
     return solution
 
 
+def random_state(rng: random.Random | None = None) -> CubieCube:
+    """均勻抽樣一個合法狀態（random-state）。
+
+    比「隨機轉 25 步」更能代表任意狀態：每種合法狀態被抽到的機率相同。
+    合法條件（見 `CubieCube.validate`）在抽樣時直接滿足：
+    角、邊排列的奇偶要一致；角方向總和 % 3 == 0；邊方向總和 % 2 == 0。
+    """
+    rng = rng or random.Random()
+    cp = list(range(8))
+    ep = list(range(12))
+    rng.shuffle(cp)
+    rng.shuffle(ep)
+    if permutation_parity(cp) != permutation_parity(ep):
+        # 交換兩個邊塊會翻轉邊的奇偶，讓兩者一致；其餘排列仍是均勻的
+        ep[0], ep[1] = ep[1], ep[0]
+    # 前 7 個角的方向自由，第 8 個由總和決定；邊同理
+    co = [rng.randrange(3) for _ in range(7)]
+    co.append(-sum(co) % 3)
+    eo = [rng.randrange(2) for _ in range(11)]
+    eo.append(sum(eo) % 2)
+    return CubieCube(cp, co, ep, eo)
+
+
+def random_scramble(rng: random.Random | None = None) -> str:
+    """隨機狀態打亂：抽樣一個狀態，用 Kociemba 解出來，再把解法反過來就是打亂。
+
+    回傳標準記號。需要 Kociemba 的表（啟動時已建好）。
+    """
+    cube = random_state(rng)
+    # 抽到復原狀態的機率約 4.3e19 分之一；保險起見仍處理，讓打亂不為空
+    while cube.is_solved():
+        cube = random_state(rng)
+    moves = kociemba.solve_with_timeout(cube, RANDOM_SCRAMBLE_TIMEOUT_S)
+    if moves is None:
+        raise SolveTimeoutError("產生隨機打亂超時")
+    return standard.format(invert(moves))
+
+
 def _split_by_face_moves(tokens: list[str], lengths: list[int]) -> list[list[str]]:
     """把插入整顆轉動後的 token 串依各段的面轉數切開；整顆轉動跟著它後面的面轉。"""
     result: list[list[str]] = []
@@ -295,7 +339,7 @@ def _all_methods() -> list[Method]:
 
 
 def ensure_tables(progress: ProgressFn | None = None) -> None:
-    """建立所有內建解法需要的表（啟動時呼叫，不在 request 中呼叫）。"""
+    """建立所有內建解法需要的表（啟動時呼叫，求解時不呼叫）。"""
     methods = _all_methods()
     if any(stage.solve_all for m in methods for stage in m.stages):
         optimal.ensure_tables(progress)
@@ -329,7 +373,7 @@ def notation_names() -> list[str]:
 
 
 def notation_aliases() -> dict[str, dict[str, tuple[str, ...]]]:
-    """提供前端可顯示的代號對照；每次讀取 YAML，略過不支援的轉法。"""
+    """提供介面可顯示的代號對照；每次讀取 YAML，略過不支援的轉法。"""
     result: dict[str, dict[str, tuple[str, ...]]] = {mapping.STANDARD: {}}
     for name in mapping.list_notations():
         notes = mapping.load(name)
@@ -345,7 +389,7 @@ def optimal_method_ids() -> list[str]:
 
 
 def method_infos() -> list[dict[str, object]]:
-    """給前端下拉選單用的解法清單。"""
+    """給介面下拉選單用的解法清單。"""
     return [
         {"id": m.id, "name": m.name, "stages": [s.name for s in m.stages]} for m in _all_methods()
     ]

@@ -163,3 +163,39 @@ def test_cross_with_rotations_forbids_faces() -> None:
 def test_empty_intersection_is_rejected() -> None:
     with pytest.raises(MoveSetError):
         api.solve("R", "cross", allowed_moves="<>")
+
+
+# ── 記號互轉（取代 web/notation.js 的 translateNotation） ─────────────
+
+CHINESE = mapping.Notation(name="chinese", aliases={"右": ("R",), "上": ("U",), "右上": ("R", "U")})
+
+
+def test_translate_standard_to_custom_and_back() -> None:
+    """`R U F2` 轉成自訂代號是 `右上 F2`（最長匹配），轉回標準記號不變。"""
+    custom = mapping.translate("R U F2", None, CHINESE)
+    assert custom == "右上 F2"
+    assert mapping.translate(custom, CHINESE, None) == "R U F2"
+
+
+def test_translate_between_custom_notations() -> None:
+    """兩種自訂記號之間也能互轉，展開後的標準序列不變。"""
+    assert mapping.translate("Sx A", MINE, CHINESE) == "右上 R' U' 右"
+
+
+def test_translate_rejects_conflicting_alias() -> None:
+    """代號與標準記號同名、導致無法還原時要報錯，不能改變方塊狀態。"""
+    tricky = mapping.Notation(name="tricky", aliases={"R": ("U",)})
+    with pytest.raises(mapping.NotationConflictError):
+        mapping.translate("R U", None, tricky)
+
+
+def test_translate_unknown_token() -> None:
+    """未定義的代號：指出是哪一個 token。"""
+    with pytest.raises(UnknownTokenError) as e:
+        mapping.translate("R Q", None, CHINESE)
+    assert e.value.token == "Q"
+
+
+def test_translate_keeps_rotations() -> None:
+    """整顆轉動沒有對應代號時保留原樣。"""
+    assert mapping.translate("x R U", None, CHINESE) == "x 右上"
