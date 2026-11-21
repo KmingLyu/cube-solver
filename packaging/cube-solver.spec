@@ -12,12 +12,14 @@ from PyInstaller.utils.hooks import collect_data_files
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))  # noqa: F821  （SPECPATH 由 PyInstaller 提供）
 APP_NAME = "CubeSolver"
+# App 圖示（由 packaging/make_icons.py 產生）：Mac 用 .icns、Windows 用 .ico
+ICON = os.path.join(SPECPATH, "icon.icns" if sys.platform == "darwin" else "icon.ico")  # noqa: F821
 
 a = Analysis(  # noqa: F821
     [os.path.join(SPECPATH, "launcher.py")],  # noqa: F821
     pathex=[os.path.join(ROOT, "src")],
-    # 解法與記號的 YAML preset 是資料檔，要一起帶走
-    datas=collect_data_files("cube_solver", includes=["**/*.yaml"]),
+    # 解法、記號、顏色配置的 YAML preset 與視窗圖示是資料檔，要一起帶走
+    datas=collect_data_files("cube_solver", includes=["**/*.yaml", "gui/assets/*.png"]),
     hiddenimports=["pyqtgraph.opengl", "cube_solver.gui.app"],
     # numba 的 cache=True 需要找得到原始碼檔：cube_solver 以 .py 原始碼收集（不放進壓縮包），
     # 快取再由 NUMBA_CACHE_DIR 導到使用者資料夾（見 cube_solver/paths.py）
@@ -45,6 +47,7 @@ exe = EXE(  # noqa: F821
     exclude_binaries=True,  # onedir：程式與函式庫放在資料夾，啟動比單一檔案快
     name=APP_NAME,
     console=False,  # 不開終端機視窗
+    icon=ICON,
     # Mac 上執行打包的機器是什麼晶片就打包成什麼（numba 沒有 universal2 版本）
     target_arch=None,
 )
@@ -61,6 +64,7 @@ if sys.platform == "darwin":
         coll,
         name=f"{APP_NAME}.app",
         bundle_identifier="tw.cubesolver.app",
+        icon=ICON,
         info_plist={
             "CFBundleDisplayName": "魔術方塊求解器",
             "CFBundleShortVersionString": "0.1.0",

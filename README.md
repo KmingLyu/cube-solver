@@ -79,6 +79,14 @@ bash packaging/build_macos.sh
 powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 ```
 
+**App 圖示**：原始圖放在 `packaging/icon-source.png`（圓角外的黑色背景會自動變透明）。換圖後重新產生 Mac 的 `.icns`、Windows 的 `.ico` 與視窗用的 `gui/assets/icon.png`，再重新打包：
+
+```bash
+uv run python packaging/make_icons.py
+```
+
+產生 `.icns` 需要 Mac 內建的 `iconutil`；在其他系統執行只會產生 `.ico` 與 PNG。
+
 兩個腳本都會對打包結果執行兩次 `--self-test`（第二次應在數秒內完成，代表表與編譯快取都有沿用）。
 Windows 的打包程式沒有終端機，自我測試失敗時原因寫在資料夾的 `self-test.log`。
 

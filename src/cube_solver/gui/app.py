@@ -2,7 +2,9 @@
 
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cube_solver import api, paths
@@ -10,6 +12,14 @@ from cube_solver.gui.cube_view import CubeView
 from cube_solver.gui.main_window import MainWindow
 from cube_solver.gui.settings import UiSettings
 from cube_solver.gui.startup import StartupDialog
+
+ICON_PATH = Path(__file__).resolve().parent / "assets" / "icon.png"
+"""視窗與 Dock 的圖示（由 packaging/make_icons.py 產生）。"""
+
+
+def app_icon() -> QIcon:
+    """App 圖示；打包後的 .app／.exe 另有 .icns／.ico，這裡是執行中的視窗用。"""
+    return QIcon(str(ICON_PATH))
 
 
 def _prepare(progress: Callable[[str], None]) -> None:
@@ -26,6 +36,8 @@ def run() -> int:
     """
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(paths.APP_NAME)
+    # 開發時（uv run）Dock 與視窗也顯示 App 圖示；子視窗會沿用這個圖示
+    app.setWindowIcon(app_icon())
     windows: list[MainWindow] = []  # 保留參照，避免視窗被回收
 
     def ready() -> None:

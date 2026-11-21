@@ -22,6 +22,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 UninstallDisplayIcon={app}\{#AppName}.exe
+; 安裝精靈本身的圖示（由 packaging/make_icons.py 產生）
+SetupIconFile=icon.ico
 
 [Languages]
 ; 繁體中文不一定隨 Inno Setup 安裝；有的話才加入，沒有就只用英文，避免打包失敗
