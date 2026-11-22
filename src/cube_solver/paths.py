@@ -4,7 +4,9 @@
 而 numba 的快取位置必須在第一次 import numba 之前就設定好。
 """
 
+import hashlib
 import os
+import shutil
 import sys
 from collections.abc import MutableMapping
 from pathlib import Path
@@ -47,8 +49,35 @@ def configure(env: MutableMapping[str, str] | None = None, frozen: bool | None =
     # tables.registry 讀 DATA_DIR，寫回去讓兩邊看到同一個位置
     env["DATA_DIR"] = str(path)
     if frozen and "NUMBA_CACHE_DIR" not in env:
-        env["NUMBA_CACHE_DIR"] = str(path / "numba-cache")
+        cache = path / "numba-cache"
+        _reset_stale_cache(cache)
+        env["NUMBA_CACHE_DIR"] = str(cache)
     return path
+
+
+def source_hash() -> str:
+    """套件所有原始碼的 hash：程式升級（任何 .py 改變）時就會不同。"""
+    digest = hashlib.sha1()
+    root = Path(__file__).resolve().parent
+    for file in sorted(root.rglob("*.py")):
+        digest.update(file.relative_to(root).as_posix().encode())
+        digest.update(file.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def _reset_stale_cache(cache: Path) -> None:
+    """原始碼改變時清空 numba 快取。
+
+    numba 判斷快取是否過期，只看「函式所在的檔案」有沒有改；
+    例如建表函式在 tables/pdb.py，它呼叫的目標判斷在 engine/coord_builder.py，
+    後者改了，前者的快取仍會沿用舊的編譯結果。升級後保險起見全部重新編譯（只多幾秒）。
+    """
+    stamp = cache / ".source-hash"
+    current = source_hash()
+    if cache.is_dir() and (not stamp.exists() or stamp.read_text() != current):
+        shutil.rmtree(cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(current)
 
 
 def settings_file(base: Path | None = None) -> Path:

@@ -29,6 +29,8 @@ SOLVE = 0
 """目標種類：位置與方向都要對。"""
 ORIENT = 1
 """目標種類：只要方向對。"""
+TRACK = 2
+"""只追蹤位置與方向、本身沒有目標的塊（給位置規則判斷「這個位置上是哪顆塊」用）。"""
 
 N_CORNER_PIECES = 8
 N_EDGE_PIECES = 12
@@ -79,6 +81,34 @@ MOVE_EO = np.array([mc.eo for mc in MOVE_CUBES], np.int8)
 
 
 @dataclass(frozen=True)
+class SlotRule:
+    """一個位置的要求（由貼紙遮罩轉來），以位置為中心。
+
+    兩種之一：
+    - 追蹤塊：`piece_bits` 是允許的（塊, 方向）bitmask（角 `塊*3+方向`、邊 `塊*2+方向`），
+      需要追蹤所有可能出現在這個位置的塊。
+    - 只限方向：`ori_bits` 是允許的方向 bitmask，與是哪顆塊無關，用「所有位置的方向」判斷。
+
+    Attributes:
+        piece_type: `"c"`（角）或 `"e"`（邊）。
+        slot: 位置編號（角 0..7、邊 0..11）。
+        piece_bits: 追蹤塊的規則；只限方向時為 0。
+        ori_bits: 只限方向的規則；追蹤塊時為 0。
+    """
+
+    piece_type: str
+    slot: int
+    piece_bits: int = 0
+    ori_bits: int = 0
+
+    def pieces(self) -> list[int]:
+        """可能出現在這個位置的塊（追蹤塊的規則才有）。"""
+        n_ori = 3 if self.piece_type == "c" else 2
+        n = 8 if self.piece_type == "c" else 12
+        return [p for p in range(n) if self.piece_bits >> (p * n_ori) & ((1 << n_ori) - 1)]
+
+
+@dataclass(frozen=True)
 class Component:
     """一個可查表的座標：追蹤哪些塊、各自的目標種類、是否用 full 方向。
 
@@ -92,6 +122,9 @@ class Component:
     edges: tuple[int, ...] = ()
     edge_kinds: tuple[int, ...] = ()
     edge_full: bool = False
+    corner_rules: tuple[tuple[int, int, int], ...] = ()
+    """位置規則：`(位置, piece_bits, ori_bits)`，見 `SlotRule`。"""
+    edge_rules: tuple[tuple[int, int, int], ...] = ()
 
     @property
     def corner_part_size(self) -> int:
@@ -109,15 +142,30 @@ class Component:
         return self.corner_part_size * self.edge_part_size
 
     @property
+    def has_rules(self) -> bool:
+        """是否含位置規則（由遮罩的順序不拘、花樣等要求產生）。"""
+        return bool(self.corner_rules or self.edge_rules)
+
+    @property
     def key(self) -> str:
-        """快取用的 hash：由定義內容產生，內容相同就共用同一個 PDB 檔。"""
-        text = repr((FORMAT_VERSION, self))
+        """快取用的 hash：由定義內容產生，內容相同就共用同一個 PDB 檔。
+
+        沒有位置規則時沿用改版前的寫法（不含新欄位），既有的表檔名才不會變。
+        """
+        legacy = (
+            f"Component(corners={self.corners!r}, corner_kinds={self.corner_kinds!r}, "
+            f"corner_full={self.corner_full!r}, edges={self.edges!r}, "
+            f"edge_kinds={self.edge_kinds!r}, edge_full={self.edge_full!r})"
+        )
+        if self.has_rules:
+            legacy += f"+rules({self.corner_rules!r},{self.edge_rules!r})"
+        text = f"({FORMAT_VERSION!r}, {legacy})"
         return hashlib.sha1(text.encode()).hexdigest()[:16]
 
     def describe(self) -> str:
         """人看得懂的說明，用在建表進度訊息。"""
         parts = []
-        kind_mark = {SOLVE: "", ORIENT: "(o)"}
+        kind_mark = {SOLVE: "", ORIENT: "(o)", TRACK: "(t)"}
         if self.corner_full:
             parts.append("角方向")
         parts += [
@@ -129,6 +177,8 @@ class Component:
         parts += [
             EDGE_NAMES[p] + kind_mark[k] for p, k in zip(self.edges, self.edge_kinds, strict=True)
         ]
+        parts += [f"[{CORNER_NAMES[s]}]" for s, _, _ in self.corner_rules]
+        parts += [f"[{EDGE_NAMES[s]}]" for s, _, _ in self.edge_rules]
         return " ".join(parts)
 
     def to_row(self) -> np.ndarray:
@@ -143,6 +193,13 @@ class Component:
         row[R_EPIECES : R_EPIECES + len(self.edges)] = self.edges
         row[R_EKINDS : R_EKINDS + len(self.edges)] = self.edge_kinds
         row[R_ESIZE] = self.edge_part_size
+        row[R_HASRULES] = int(self.has_rules)
+        for slot, pieces, oris in self.corner_rules:
+            row[R_CRULE_PIECES + slot] = pieces
+            row[R_CRULE_ORIS + slot] = oris
+        for slot, pieces, oris in self.edge_rules:
+            row[R_ERULE_PIECES + slot] = pieces
+            row[R_ERULE_ORIS + slot] = oris
         return row
 
 
@@ -151,7 +208,10 @@ R_CK, R_CFULL, R_EK, R_EFULL = 0, 1, 2, 3
 R_CPIECES, R_CKINDS = 4, 12
 R_EPIECES, R_EKINDS = 20, 32
 R_ESIZE = 44
-ROW_LEN = 45
+R_HASRULES = 45
+R_CRULE_PIECES, R_CRULE_ORIS = 46, 54  # 各 8 格：每個角位置的規則（0 = 無）
+R_ERULE_PIECES, R_ERULE_ORIS = 62, 74  # 各 12 格：每個邊位置的規則
+ROW_LEN = 86
 
 
 def components_to_rows(components: list[Component]) -> np.ndarray:
@@ -274,12 +334,58 @@ def implies(items: list[TargetItem], component: Component) -> bool:
     return corners_ok and edges_ok
 
 
-def heuristic_components(items: list[TargetItem]) -> list[Component]:
-    """一個目標用來算 heuristic 的所有 component：自動切分 + 被蘊含的預建大表。
+def partition_rules(rules: list[SlotRule], cap: int = COMPONENT_SIZE_CAP) -> list[Component]:
+    """把位置規則切成數個大小不超過 cap 的 component。
 
-    自動切分的 component 保證涵蓋所有目標塊，所以「全部為 0 ⇔ 目標成立」仍然成立。
+    一條規則需要的塊必須全部在同一個 component（否則無法判斷「這個位置上是哪顆塊」），
+    所以以規則為單位貪婪地分組；只限方向的規則改用「所有位置的方向」，不必追蹤塊。
+    每條規則都完整落在某個 component 內，因此「全部為 0 ⇔ 所有規則成立」。
     """
-    comps = partition(items)
+    result: list[Component] = []
+    current: list[SlotRule] = []
+    for rule in rules:
+        trial = _rules_component(current + [rule])
+        if current and trial.size > cap:
+            result.append(_rules_component(current))
+            current = [rule]
+        else:
+            current.append(rule)
+    if current:
+        comp = _rules_component(current)
+        if comp.size > cap and len(current) == 1:
+            raise ValueError(f"位置規則 {comp.describe()} 需要追蹤的塊太多（{comp.size:,} 狀態）")
+        result.append(comp)
+    return result
+
+
+def _rules_component(rules: list[SlotRule]) -> Component:
+    corners = sorted({p for r in rules if r.piece_type == "c" for p in r.pieces()})
+    edges = sorted({p for r in rules if r.piece_type == "e" for p in r.pieces()})
+    return Component(
+        corners=tuple(corners),
+        corner_kinds=(TRACK,) * len(corners),
+        corner_full=any(r.piece_type == "c" and r.ori_bits for r in rules),
+        edges=tuple(edges),
+        edge_kinds=(TRACK,) * len(edges),
+        edge_full=any(r.piece_type == "e" and r.ori_bits for r in rules),
+        corner_rules=tuple(
+            sorted((r.slot, r.piece_bits, r.ori_bits) for r in rules if r.piece_type == "c")
+        ),
+        edge_rules=tuple(
+            sorted((r.slot, r.piece_bits, r.ori_bits) for r in rules if r.piece_type == "e")
+        ),
+    )
+
+
+def heuristic_components(
+    items: list[TargetItem], rules: list[SlotRule] | None = None
+) -> list[Component]:
+    """一個目標用來算 heuristic 的所有 component：自動切分 + 位置規則 + 被蘊含的預建大表。
+
+    自動切分的 component 保證涵蓋所有目標塊、位置規則各自完整落在某個 component，
+    所以「全部為 0 ⇔ 目標成立」仍然成立。
+    """
+    comps = partition(items) + partition_rules(rules or [])
     keys = {c.key for c in comps}
     comps += [c for c in PREBUILT_COMPONENTS if implies(items, c) and c.key not in keys]
     return comps
@@ -471,7 +577,13 @@ def component_is_goal(
     eori: np.ndarray,
     efull: np.ndarray,
 ) -> bool:
-    """已 unrank 的狀態是否滿足 component 的目標。"""
+    """已 unrank 的狀態是否滿足 component 的目標。
+
+    一般 component：被追蹤的塊方向都要對、SOLVE 的塊還要在原位；full 模式所有位置方向都要對。
+    含位置規則的 component：塊只是被追蹤（TRACK），目標完全由各位置的規則決定。
+    """
+    if row[R_HASRULES]:
+        return _rules_met(row, cpos, cori, cfull, epos, eori, efull)
     for i in range(row[R_CK]):
         if cori[i] != 0:
             return False
@@ -490,6 +602,49 @@ def component_is_goal(
         for i in range(12):
             if efull[i] != 0:
                 return False
+    return True
+
+
+@numba.njit(cache=True)
+def _rules_met(
+    row: np.ndarray,
+    cpos: np.ndarray,
+    cori: np.ndarray,
+    cfull: np.ndarray,
+    epos: np.ndarray,
+    eori: np.ndarray,
+    efull: np.ndarray,
+) -> bool:
+    """逐一檢查位置規則：找出被追蹤的塊中哪一顆在這個位置，看（塊, 方向）是否允許。
+
+    追蹤塊的規則已把所有可能的塊都追蹤了，所以位置上沒有被追蹤的塊就表示不符合。
+    """
+    for s in range(8):
+        pieces = row[R_CRULE_PIECES + s]
+        if pieces:
+            found = False
+            for i in range(row[R_CK]):
+                if cpos[i] == s:
+                    found = (pieces >> (row[R_CPIECES + i] * 3 + cori[i])) & 1 == 1
+                    break
+            if not found:
+                return False
+        oris = row[R_CRULE_ORIS + s]
+        if oris and not (oris >> cfull[s]) & 1:
+            return False
+    for s in range(12):
+        pieces = row[R_ERULE_PIECES + s]
+        if pieces:
+            found = False
+            for i in range(row[R_EK]):
+                if epos[i] == s:
+                    found = (pieces >> (row[R_EPIECES + i] * 2 + eori[i])) & 1 == 1
+                    break
+            if not found:
+                return False
+        oris = row[R_ERULE_ORIS + s]
+        if oris and not (oris >> efull[s]) & 1:
+            return False
     return True
 
 

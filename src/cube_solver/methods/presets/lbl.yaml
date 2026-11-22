@@ -1,20 +1,88 @@
 # 層先法（初學者解法）：一層一層完成，每一段的目標都很小
+#
+# 目標用貼紙遮罩描述（展開圖：上面 U，中間依序 L F R B，下面 D）：
+#   大寫 = 這格必須是該面中心的顏色、小寫 = 塊含有該顏色、* = 方向正確、? = 不管
+# 各段目標不累積，所以每段都把前面完成的部分寫進去。
 name: LBL
 display_order: 2
-# 白色朝下、綠色在前：先 z2 再開始解；以下塊名都以轉完後的拿法稱呼
+# 白色朝下、綠色在前：先 z2 再開始解；以下遮罩都以轉完後的拿法解讀（D 面是白色）
 hold: z2
 stages:
   - name: 底層十字
-    solve: [DF, DR, DB, DL]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      ??? ??? ??? ???
+      ?L? ?F? ?R? ?B?
+          ?D?
+          DDD
+          ?D?
   - name: 底層角塊
-    solve: [DFR, DRB, DBL, DLF]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      ??? ??? ??? ???
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: 中層邊塊
-    solve: [FR, BR, BL, FL]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: 頂層十字
-    orient: [UF, UR, UB, UL]
+    # 頂面的 4 個邊格朝上（前兩層完成時，等於頂層 4 個邊塊方向正確）
+    target: |2
+          ?U?
+          UUU
+          ?U?
+      ??? ??? ??? ???
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: 頂層角塊方向
-    orient: [UFR, URB, UBL, ULF]
+    target: |2
+          UUU
+          UUU
+          UUU
+      ??? ??? ??? ???
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: 頂層角塊位置
-    solve: [UFR, URB, UBL, ULF]
+    target: |2
+          UUU
+          UUU
+          UUU
+      L?L F?F R?R B?B
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: 頂層邊塊位置
-    solve: all
+    target: |2
+          UUU
+          UUU
+          UUU
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD

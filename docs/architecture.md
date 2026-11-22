@@ -47,7 +47,8 @@
 | 座標（coordinate） | 把部分狀態壓成整數 index，用於查表 |
 | Move table | `座標 × 轉法 → 新座標` 的查表 |
 | PDB | Pattern database，某座標到復原狀態的最短距離表，作為 heuristic |
-| Stage | 分階段求解中的一段，用 YAML 宣告哪些塊要達成什麼狀態；座標與 PDB 由引擎自動產生 |
+| Stage | 分階段求解中的一段，用貼紙遮罩宣告要到達的狀態；座標與 PDB 由引擎自動產生 |
+| 貼紙遮罩 | 54 格的目標描述：大寫＝指定顏色、小寫＝塊含有該色、`*`＝方向正確、`?`＝不管 |
 
 ## 2. 系統架構
 
@@ -96,7 +97,7 @@ cube-solver/
 │   ├── notation/             # 標準記號、自訂代號 mapping、frame、presets/*.yaml
 │   ├── tables/               # move table、PDB 的存讀與快取
 │   ├── search/               # IDA*、moveset、reachability、kociemba、optimal
-│   ├── engine/               # 通用階段引擎：stage、coord_builder、pdb_builder、runner
+│   ├── engine/               # 通用階段引擎：stage、mask（貼紙遮罩）、coord_builder、pdb_builder、runner
 │   ├── methods/presets/      # lbl.yaml、cfop.yaml、roux.yaml、optimal.yaml
 │   ├── colors/               # 顏色配置（拿法）：scheme.py、presets/*.yaml
 │   ├── api.py                # solve()、random_scramble()
@@ -126,6 +127,8 @@ M1～M8 已在導入 OpenSpec 前完成，各自的驗收條件已轉成 `opensp
 | --- | --- |
 | `desktop-app` | 網頁版與 Docker 換成 PySide6 桌面程式、PyInstaller 打包 |
 | `custom-colors-and-reset-view` | 自訂顏色配置（拿法，自訂時不套用解法的 hold）、重設視角按鈕 |
+| `app-icon` | App 圖示 |
+| `sticker-mask-targets` | 解法目標改用貼紙遮罩（唯一寫法）、各段不累積、指定狀態（花樣）、Kociemba 只用於單一狀態 |
 
 ## 4. 待確認事項
 
@@ -139,6 +142,20 @@ CFOP 的 F2L 整段搜尋實測最慢約 29 秒，60 秒留一倍餘裕。最佳
   - 針對大目標放寬 `COMPONENT_SIZE_CAP`，建更大、更準的表（代價：建表時間與硬碟空間）
   - 加入 additive / 對稱 PDB 等更強的 heuristic
 - [ ] 優化後重新量測 100 個隨機狀態的最慢耗時，把預設時限調回較小的值
+- [ ] 貼紙遮罩沒有列舉順序，F2L 的表分組與改版前不同，F2L 約慢 1.37 倍（20 個狀態總和 45.5 → 62.6 秒）；可與上面「角塊 + 對應邊塊配對分組」一起處理
+
+**待決定（2026-11-22，sticker-mask-targets 實作時提出）**：
+
+- [ ] **Roux LSE 用 IDA* 很慢**：多段解法的最後一段（整顆復原）固定用 IDA*（Korf）。同一組 20 個隨機狀態，Roux 全程中位數 0.9 秒、平均 3.4 秒，2 次超過 10 秒（12.8、38.3 秒，LSE 14～15 步）；每多 1 步約慢 3～9 倍，16 步以上推估數分鐘到數小時（未實測）。目前靠 60 秒時限保底（超時改回傳 Kociemba 的解，約 20 步）。選項：維持 IDA*，或 IDA* 跑 N 秒仍未證明最短就改用 Kociemba（N = 3 秒時 20 個中有 3 個會變成約 20 步）
+- [ ] **LSE 理論上最多幾步**：角塊與兩個區塊完成後約 11,520 種狀態，最大步數未知（≤ 20）。可在背景逐一求最佳解算出精確值（可能需數小時），再決定上面的時限
+- [ ] **CFOP 是否可能超過 1 分鐘**：實測最慢 18.9 秒（20 個）、約 29 秒（100 個），瓶頸在 F2L；極少數 F2L 需要較多步時可能超時並只回傳部分階段。改善屬於上面的搜尋優化。LBL 實測最慢約 1.6 秒，風險極低
+- [ ] **空白打亂按「求解」**：目前把空白視為復原狀態，每段回報 0 步、「完成：0 步」，容易誤會。建議：打亂與 Facelet 都空白時不求解，提示「請先輸入打亂，或按『隨機打亂』」；有輸入但剛好是復原狀態（例如 `R R'`）時維持顯示 0 步
+
+**之後另開 change（已討論的方向）**：
+
+- [ ] 選到新解法時自動建表，不需重新啟動（背景建表並顯示進度）
+- [ ] 介面上直接指定目的地（起點＝打亂、終點＝輸入的狀態）
+- [ ] 使用者 preset 資料夾（放在使用者資料夾、與內建 preset 合併）與 UI 匯入、開啟資料夾
 
 **已決定**：本版不支援中間層（M/E/S、寬層轉），以免修改核心定義。支援整顆轉動（x/y/z），全部在 notation 層處理，核心仍只有 18 種面轉。自訂代號與標準記號的顯示在介面切換。3D 顯示用 `gui/cube_model.py` 的貼紙模型（支援 x/y/z），不依賴外部 JavaScript 套件。
 

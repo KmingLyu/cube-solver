@@ -1,40 +1,68 @@
 """把 YAML 解法 preset 解析成 `Stage` 物件。
 
-一份 preset 只描述「依序要達成哪些狀態」，程式不知道它是哪一種解法。
-格式範例（實際的解法都放在 `methods/presets/*.yaml`）：
+一份 preset 只描述「依序要到達哪些狀態」，程式不知道它是哪一種解法。
+每一段的目標用貼紙遮罩描述（語法見 `engine/mask.py`），各段目標獨立、不累積：
+要保留前面完成的部分，就把它寫進這一段的遮罩。
 
 ```yaml
 name: 範例
 stages:
   - name: 底層十字
-    solve: [DF, DR, DB, DL]
-  - name: 底層角塊
-    solve: [DFR, DRB, DBL, DLF]
-  - name: 頂層方向
-    orient: [U-layer]
-  - name: 完成
-    solve: all
+    target: |
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      ??? ??? ??? ???
+      ?L? ?F? ?R? ?B?
+          ?D?
+          DDD
+          ?D?
+  - name: 棋盤格
+    target_moves: "U2 D2 F2 B2 L2 R2"
 ```
 
-塊名用位置表示，字母順序不拘（`UFR` 與 `URF` 相同）；`U-layer` 這類層名是塊清單的簡寫。
-每一段就是一個搜尋目標：引擎一次搜出達成整段目標的最短轉法，不會把一段再拆成小步。
+每一段就是一個搜尋目標：引擎一次搜出到達整段目標的最短轉法，不會把一段再拆成小步。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from cube_solver.core.cubie import CORNER_NAMES, EDGE_NAMES
+from cube_solver.core.cubie import CubieCube
+from cube_solver.core.facelet import to_cubie
 from cube_solver.core.moves import Move
-from cube_solver.engine.coord_builder import ORIENT, SOLVE, TargetItem
+from cube_solver.engine.coord_builder import SlotRule, TargetItem
+from cube_solver.engine.mask import (
+    SOLVED_MASK,
+    compile_mask,
+    is_complete,
+    mask_from_moves,
+    parse_mask,
+    validate_mask,
+)
 from cube_solver.errors import MethodError
 
 PRESET_DIR = Path(__file__).resolve().parent.parent / "methods" / "presets"
 
-# 中間層：不含某兩個面字母的塊
-SLICE_LAYERS = {"E": "UD", "M": "LR", "S": "FB"}
+
+@dataclass(frozen=True)
+class StageTarget:
+    """一段的目標：原始遮罩，以及轉成引擎能搜尋的形式。
+
+    Attributes:
+        mask: URFDLB 順序的 54 格遮罩。
+        items: 歸位／方向項目（沿用逐塊追蹤的座標）。
+        rules: 其餘的位置規則。
+        goal_state: 遮罩完整指定、但不是復原狀態時的目標狀態（例如棋盤格）；其他情況為 None。
+    """
+
+    mask: str
+    items: tuple[TargetItem, ...] = ()
+    rules: tuple[SlotRule, ...] = ()
+    goal_state: CubieCube | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -43,13 +71,13 @@ class Stage:
 
     Attributes:
         name: 顯示名稱。
-        target: 本段要達成的目標（塊與要求）。
-        solve_all: 整顆復原（可改用 Korf 大型 PDB 或 Kociemba）。
+        target: 本段要到達的狀態。
+        solve_all: 遮罩完整指定（整顆復原或某個完整狀態），可改用 Korf 大型 PDB 或 Kociemba。
         moves: 該段允許的轉法；None 表示全部。
     """
 
     name: str
-    target: tuple[TargetItem, ...]
+    target: StageTarget
     solve_all: bool = False
     moves: frozenset[Move] | None = None
 
@@ -63,7 +91,7 @@ class Method:
         name: 顯示名稱。
         stages: 依序執行的各段。
         hold: 開始解之前的整顆轉動 token（例如 `("z2",)` 表示白色朝下）；
-            各段的塊名與 `moves` 都以轉完之後的拿法稱呼。換算由 api 層（記號層）負責。
+            各段的遮罩與 `moves` 都以轉完之後的拿法解讀。換算由 api 層（記號層）負責。
         display_order: 介面選單的排序，小的在前。
     """
 
@@ -74,53 +102,12 @@ class Method:
     display_order: int = 1000
 
 
-def _letters_key(name: str) -> frozenset[str]:
-    return frozenset(name.upper())
-
-
-_CORNER_BY_LETTERS = {_letters_key(n): i for i, n in enumerate(CORNER_NAMES)}
-_EDGE_BY_LETTERS = {_letters_key(n): i for i, n in enumerate(EDGE_NAMES)}
-
-
-def parse_pieces(spec: Any, where: str) -> list[tuple[str, int]]:
-    """塊清單 → `[("c"|"e", 編號)]`；支援塊名、層名（`U-layer`）與 `all`。"""
-    if spec == "all":
-        spec = ["all"]
-    if isinstance(spec, str):
-        spec = [spec]
-    if not isinstance(spec, list):
-        raise MethodError(f"{where}：塊清單必須是串列，收到 {spec!r}")
-    result: list[tuple[str, int]] = []
-    for raw in spec:
-        name = str(raw).strip()
-        if name == "all":
-            result += [("c", i) for i in range(8)] + [("e", i) for i in range(12)]
-        elif name.lower().endswith("-layer"):
-            result += _layer_pieces(name[: -len("-layer")].upper(), where)
-        elif len(name) == 3 and _letters_key(name) in _CORNER_BY_LETTERS:
-            result.append(("c", _CORNER_BY_LETTERS[_letters_key(name)]))
-        elif len(name) == 2 and _letters_key(name) in _EDGE_BY_LETTERS:
-            result.append(("e", _EDGE_BY_LETTERS[_letters_key(name)]))
-        else:
-            raise MethodError(f"{where}：不認得的塊名 {name!r}")
-    # 去除重複但保留順序
-    return list(dict.fromkeys(result))
-
-
-def _layer_pieces(layer: str, where: str) -> list[tuple[str, int]]:
-    if len(layer) == 1 and layer in "UDFBLR":
-        letter = layer
-        corners = [("c", i) for i, n in enumerate(CORNER_NAMES) if letter in n]
-        edges = [("e", i) for i, n in enumerate(EDGE_NAMES) if letter in n]
-        return corners + edges
-    if layer in SLICE_LAYERS:
-        excluded = SLICE_LAYERS[layer]
-        return [("e", i) for i, n in enumerate(EDGE_NAMES) if not set(n) & set(excluded)]
-    raise MethodError(f"{where}：不認得的層名 {layer}-layer")
-
-
-def _items(pieces: list[tuple[str, int]], kind: int) -> tuple[TargetItem, ...]:
-    return tuple((t, p, kind) for t, p in pieces)
+def make_target(mask: str, where: str) -> StageTarget:
+    """檢查遮罩並轉成 `StageTarget`。"""
+    validate_mask(mask, where)
+    compiled = compile_mask(mask)
+    goal = to_cubie(mask) if is_complete(mask) and mask != SOLVED_MASK else None
+    return StageTarget(mask, tuple(compiled.items), tuple(compiled.rules), goal)
 
 
 def parse_stage(data: dict[str, Any], index: int) -> Stage:
@@ -129,10 +116,16 @@ def parse_stage(data: dict[str, Any], index: int) -> Stage:
         raise MethodError(f"第 {index + 1} 段缺少 name")
     name = str(data["name"])
     where = f"階段 {name}"
-    known = {"name", "solve", "orient", "moves"}
+    if "solve" in data or "orient" in data:
+        raise MethodError(
+            f"{where}：不再支援 solve／orient，請改用 target（貼紙遮罩）或 target_moves"
+        )
+    known = {"name", "target", "target_moves", "moves"}
     unknown = set(data) - known
     if unknown:
         raise MethodError(f"{where}：不認得的欄位 {', '.join(sorted(unknown))}")
+    if ("target" in data) == ("target_moves" in data):
+        raise MethodError(f"{where}：target 與 target_moves 必須剛好有其中一個")
 
     moves = None
     if data.get("moves") is not None:
@@ -141,14 +134,12 @@ def parse_stage(data: dict[str, Any], index: int) -> Stage:
 
         moves = parse_moveset(data["moves"]).moves
 
-    solve = parse_pieces(data["solve"], where) if "solve" in data else []
-    orient = parse_pieces(data["orient"], where) if "orient" in data else []
-    if not solve and not orient:
-        raise MethodError(f"{where}：至少要有 solve 或 orient 其中之一")
-    solve_all = len(solve) == 20
-    orient = [p for p in orient if p not in solve]
-    target = _items(solve, SOLVE) + _items(orient, ORIENT)
-    return Stage(name=name, target=target, solve_all=solve_all, moves=moves)
+    if "target" in data:
+        mask = parse_mask(str(data["target"]), where)
+    else:
+        mask = mask_from_moves(str(data["target_moves"]), where)
+    target = make_target(mask, where)
+    return Stage(name=name, target=target, solve_all=is_complete(mask), moves=moves)
 
 
 def parse_method(method_id: str, data: Any) -> Method:

@@ -1,15 +1,56 @@
 # CFOP（Fridrich 法）：十字 → 前兩層 → 頂層方向 → 頂層排列
+#
+# 目標用貼紙遮罩描述（展開圖：上面 U，中間依序 L F R B，下面 D）：
+#   大寫 = 這格必須是該面中心的顏色、小寫 = 塊含有該顏色、* = 方向正確、? = 不管
+# 各段目標不累積，所以每段都把前面完成的部分寫進去。
 name: CFOP
 display_order: 3
-# 白色朝下、綠色在前：先 z2 再開始解；以下塊名都以轉完後的拿法稱呼
+# 白色朝下、綠色在前：先 z2 再開始解；以下遮罩都以轉完後的拿法解讀（D 面是白色）
 hold: z2
 stages:
   - name: Cross
-    solve: [DF, DR, DB, DL]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      ??? ??? ??? ???
+      ?L? ?F? ?R? ?B?
+          ?D?
+          DDD
+          ?D?
   - name: F2L
     # 四組角塊 + 邊塊一起搜：整段的最短解
-    solve: [DFR, FR, DRB, BR, DBL, BL, DLF, FL]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: OLL
-    orient: [U-layer]
+    # 頂面 9 格都朝上（F2L 完成時，等於頂層每顆塊方向都正確）
+    target: |2
+          UUU
+          UUU
+          UUU
+      ??? ??? ??? ???
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: PLL
-    solve: all
+    target: |2
+          UUU
+          UUU
+          UUU
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD

@@ -18,7 +18,7 @@ from cube_solver.engine.coord_builder import (
     pieces_to_cube,
     target_met,
 )
-from cube_solver.engine.stage import load_method, parse_method, parse_pieces
+from cube_solver.engine.stage import load_method, parse_method
 from cube_solver.errors import MethodError
 from cube_solver.notation import standard
 from cube_solver.search.ida import ida_star
@@ -111,25 +111,18 @@ def test_component_key_is_content_hash() -> None:
     assert a.key == b.key != c.key
 
 
-def test_parse_pieces() -> None:
-    assert parse_pieces(["UFR", "fu"], "t") == [("c", 0), ("e", 1)]
-    assert len(parse_pieces(["U-layer"], "t")) == 8
-    assert len(parse_pieces(["E-layer"], "t")) == 4
-    assert len(parse_pieces("all", "t")) == 20
-    with pytest.raises(MethodError):
-        parse_pieces(["XYZ"], "t")
-
-
 def test_stage_yaml_validation() -> None:
+    """（sticker-mask-targets 改寫：目標改用遮罩，原本的 solve 寫法改成 target）"""
+    blank = "?" * 54
     with pytest.raises(MethodError):
         parse_method("bad", {"stages": [{"name": "x"}]})
     with pytest.raises(MethodError):
-        parse_method("bad", {"stages": [{"name": "x", "solve": ["UF"], "color": 1}]})
+        parse_method("bad", {"stages": [{"name": "x", "target": blank, "color": 1}]})
     # 一段就是一個搜尋目標，不再支援把一段拆成小步的 groups/order
     with pytest.raises(MethodError):
         parse_method("bad", {"stages": [{"name": "x", "groups": [["UF"]], "order": "any"}]})
     m = load_method("cross")
-    assert m.stages[0].target == tuple(CROSS[i] for i in (1, 0, 3, 2))
+    assert sorted(m.stages[0].target.items) == sorted(CROSS)
 
 
 def test_generic_ida_star_small() -> None:

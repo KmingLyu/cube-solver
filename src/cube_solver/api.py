@@ -171,7 +171,10 @@ def solve(
         if not runner.stage_moves(stage, allowed):
             raise MoveSetError(f"階段 {stage.name} 的轉法與限定轉法沒有交集")
     # 可解性只對「最後整顆復原」的解法有意義；只做部分目標（例如只做十字）時不檢查整體狀態
-    needs_full_solve = any(stage.solve_all for stage in m.stages)
+    # 指定狀態（花樣）的階段，可解性要看 X⁻¹·狀態，這裡只檢查以「復原」為目標的情況
+    needs_full_solve = any(
+        stage.solve_all and stage.target.goal_state is None for stage in m.stages
+    )
     if (
         needs_full_solve
         and not allowed.is_full

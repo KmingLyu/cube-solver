@@ -634,3 +634,57 @@ def test_reset_view_button(solved_window: MainWindow) -> None:
     assert window.view.camera_resets == 1
     assert window.player.index == index
     assert window.view.model.facelets() == state
+
+
+# ── 策略選單只在單一段解法出現（sticker-mask-targets） ─────────────────
+
+
+def _kociemba_enabled(window: MainWindow) -> bool:
+    model = window.strategy_combo.model()
+    return model.item(window.strategy_combo.findData("kociemba")).isEnabled()
+
+
+def test_strategy_kociemba_only_for_single_stage_method(
+    make_window: Callable[..., MainWindow],
+) -> None:
+    """策略選單一律顯示；最佳解可選 Kociemba，CFOP 等多段解法只能選 IDA*。"""
+    window = make_window()
+    _select(window.method_combo, "optimal")
+    assert not window.strategy_combo.isHidden()
+    assert _kociemba_enabled(window)
+    _select(window.method_combo, "cfop")
+    assert not window.strategy_combo.isHidden()
+    assert window.strategy_combo.currentData() == "ida"
+    assert not _kociemba_enabled(window)
+
+
+def test_strategy_restored_for_single_stage_method(
+    make_window: Callable[..., MainWindow],
+) -> None:
+    """最佳解選 Kociemba → 切到 CFOP（變成 IDA*）→ 切回最佳解：還原 Kociemba。"""
+    window = make_window()
+    _select(window.method_combo, "optimal")
+    _select(window.strategy_combo, "kociemba")
+    _select(window.method_combo, "cfop")
+    assert window.strategy_combo.currentData() == "ida"
+    _select(window.method_combo, "optimal")
+    assert window.strategy_combo.currentData() == "kociemba"
+
+
+def test_multi_stage_method_uses_ida(
+    qtbot: QtBot, make_window: Callable[..., MainWindow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """曾選 Kociemba 後切到 CFOP：求解時固定用 IDA*。"""
+    window = make_window()
+    _select(window.method_combo, "optimal")
+    _select(window.strategy_combo, "kociemba")
+    calls: list[dict] = []
+    original = api.solve
+
+    def spy(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(api, "solve", spy)
+    _solve(qtbot, window, "R U F' D2 L B'", "cfop")
+    assert calls and calls[-1]["strategy"] == "ida"

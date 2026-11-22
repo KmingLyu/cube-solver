@@ -56,6 +56,26 @@ class CubieCube:
         eo = [(self.eo[other.ep[i]] + other.eo[i]) % 2 for i in range(N_EDGES)]
         return CubieCube(cp, co, ep, eo)
 
+    def inverse(self) -> "CubieCube":
+        """反狀態：`self.multiply(self.inverse())` 為復原狀態。
+
+        位置 i 上要放回「原本在 i、現在被搬到 j 的那顆」：找到 `self.cp[j] == i` 的 j，
+        方向也要抵銷 self 在那裡造成的扭轉。
+        """
+        cp = [0] * N_CORNERS
+        co = [0] * N_CORNERS
+        for j, piece in enumerate(self.cp):
+            cp[piece] = j
+        for i in range(N_CORNERS):
+            co[i] = -self.co[cp[i]] % 3
+        ep = [0] * N_EDGES
+        eo = [0] * N_EDGES
+        for j, piece in enumerate(self.ep):
+            ep[piece] = j
+        for i in range(N_EDGES):
+            eo[i] = -self.eo[ep[i]] % 2
+        return CubieCube(cp, co, ep, eo)
+
     def apply(self, move: Move) -> "CubieCube":
         """套用一個轉法，回傳新狀態。2、3 次轉就是基本轉法重複套用。"""
         result = self

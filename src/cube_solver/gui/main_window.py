@@ -219,7 +219,9 @@ class MainWindow(QMainWindow):
         settings_row = QHBoxLayout()
         settings_row.addWidget(QLabel("解法"))
         settings_row.addWidget(self.method_combo, 1)
-        settings_row.addWidget(QLabel("策略"))
+        # Kociemba 只能用在「只有一段、且是整顆復原」的解法（例如最佳解）；其他解法只能選 IDA*
+        self.strategy_label = QLabel("策略")
+        settings_row.addWidget(self.strategy_label)
         settings_row.addWidget(self.strategy_combo, 1)
         controls.addLayout(settings_row)
         controls.addWidget(restrict_box)
@@ -332,6 +334,9 @@ class MainWindow(QMainWindow):
         self._view.set_colors(current)
 
     def _connect(self) -> None:
+        self._kept_strategy = str(self.strategy_combo.currentData())
+        self.method_combo.currentIndexChanged.connect(self._update_strategy_choices)
+        self._update_strategy_choices()
         self.notation_combo.currentIndexChanged.connect(self._on_notation_changed)
         self.display_buttons.buttonClicked.connect(self._on_display_changed)
         self.random_button.clicked.connect(self.random_scramble)
@@ -380,6 +385,28 @@ class MainWindow(QMainWindow):
         """目前的解法顯示方式。"""
         button = self.display_buttons.checkedButton()
         return str(button.property("mode")) if button else "both"
+
+    def _update_strategy_choices(self) -> None:
+        """依解法調整策略選單：單一段、整顆復原的解法可選 Kociemba，其他只能選 IDA*。
+
+        切到只能選 IDA* 的解法時記住原本的選擇，切回來時還原。
+        """
+        allowed = self.method_combo.currentData() in self._optimal_methods
+        item = self.strategy_combo.model().item(self.strategy_combo.findData("kociemba"))
+        if allowed:
+            item.setEnabled(True)
+            self.strategy_combo.setCurrentIndex(self.strategy_combo.findData(self._kept_strategy))
+            return
+        if item.isEnabled():
+            self._kept_strategy = str(self.strategy_combo.currentData())
+        item.setEnabled(False)
+        self.strategy_combo.setCurrentIndex(self.strategy_combo.findData("ida"))
+
+    def strategy(self) -> str:
+        """求解用的策略：多段解法只能選 IDA*，完整指定的段固定用 IDA*（保證最短）。"""
+        if self.method_combo.currentData() in self._optimal_methods:
+            return str(self.strategy_combo.currentData())
+        return "ida"
 
     def input_mode(self) -> str:
         """`scramble` 或 `facelets`（目前的輸入分頁）。"""
@@ -494,7 +521,7 @@ class MainWindow(QMainWindow):
             notation=self._notation,
             allowed_moves=self.allowed_moves(),
             allow_rotations=self.rotations_check.isChecked(),
-            strategy=str(self.strategy_combo.currentData()),
+            strategy=self.strategy(),
             facelets=facelets,
             use_hold=self._color_scheme == scheme.STANDARD_ID,
         )

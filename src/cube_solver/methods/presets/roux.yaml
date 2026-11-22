@@ -1,15 +1,57 @@
 # Roux：左右兩個 1x2x3 區塊 → 頂層角塊 → 剩下六個邊與中層（LSE）
 # 本版不支援 M 轉，所以 LSE 不設 moves 限制（用一般面轉完成）
+#
+# 目標用貼紙遮罩描述（展開圖：上面 U，中間依序 L F R B，下面 D）：
+#   大寫 = 這格必須是該面中心的顏色、小寫 = 塊含有該顏色、* = 方向正確、? = 不管
+# 各段目標不累積，所以每段都把前面完成的部分寫進去。
 name: Roux
 display_order: 4
-# 白色朝下、綠色在前：先 z2 再開始解；以下塊名都以轉完後的拿法稱呼
+# 白色朝下、綠色在前：先 z2 再開始解；以下遮罩都以轉完後的拿法解讀（D 面是白色）
 hold: z2
 stages:
   - name: First Block
-    solve: [DL, FL, BL, DLF, DBL]
+    # 左側 1x2x3：DL、FL、BL 三個邊與 DLF、DBL 兩個角
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      LLL F?? ??? ??B
+      LLL F?? ??? ??B
+          D??
+          D??
+          D??
   - name: Second Block
-    solve: [DR, FR, BR, DFR, DRB]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      LLL F?F RRR B?B
+      LLL F?F RRR B?B
+          D?D
+          D?D
+          D?D
   - name: CMLL
-    solve: [UFR, URB, UBL, ULF]
+    # 頂層 4 個角塊歸位
+    target: |2
+          U?U
+          ???
+          U?U
+      L?L F?F R?R B?B
+      LLL F?F RRR B?B
+      LLL F?F RRR B?B
+          D?D
+          D?D
+          D?D
   - name: LSE
-    solve: all
+    target: |2
+          UUU
+          UUU
+          UUU
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD

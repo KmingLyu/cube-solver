@@ -8,7 +8,7 @@ import pytest
 from cube_solver import api
 from cube_solver.core.cubie import CubieCube
 from cube_solver.engine import stage as stage_module
-from cube_solver.engine.runner import merge_items
+from cube_solver.engine.mask import is_complete, mask_met
 from cube_solver.engine.stage import list_method_ids, load_method
 from cube_solver.notation import frame, standard
 from tests.conftest import random_cube
@@ -20,25 +20,25 @@ def test_builtin_presets() -> None:
     assert set(list_method_ids()) == {"lbl", "cfop", "roux", "optimal"}
     cfop = load_method("cfop")
     assert [s.name for s in cfop.stages] == ["Cross", "F2L", "OLL", "PLL"]
-    assert len(cfop.stages[1].target) == 8  # F2L 四組角邊一起搜
-    assert cfop.stages[3].solve_all
+    # （sticker-mask-targets 改寫）各段不累積：F2L 的遮罩自己包含十字（原本斷言 F2L 只有 8 顆塊）
+    cross, f2l = cfop.stages[0].target, cfop.stages[1].target
+    assert set(cross.items) <= set(f2l.items)
+    assert len(f2l.items) == 12  # 十字 4 邊 + 四組角邊
+    assert cfop.stages[3].solve_all and is_complete(cfop.stages[3].target.mask)
 
 
 def _check_method(method_id: str, cube: CubieCube) -> None:
-    """解開，且每段結束時「該段與前面各段」的目標都成立。
+    """解開，且每段結束時該段的遮罩成立（sticker-mask-targets：各段不累積，改用 mask_met）。
 
     解法可能以整顆轉動開頭（`hold`，例如白色朝下的 z2），所以用 frame 把各段 token
-    換算回以中心塊為準的面轉；目標是拿法下的稱呼，檢查時把狀態換成拿法下看到的樣子。
+    換算回以中心塊為準的面轉；遮罩是拿法下的樣子，檢查時把狀態換成拿法下看到的樣子。
     """
-    from cube_solver.engine.coord_builder import target_met
-
     sol = api.solve(cube, method_id)
     assert sol.complete
     m = api.load_method(method_id)
     assert [s.name for s in sol.stages] == [s.name for s in m.stages]
     tokens: list[str] = []
     applied = 0
-    done: list = []
     for stage, result in zip(m.stages, sol.stages, strict=True):
         stage_tokens = standard.tokenize(result.moves_standard)
         tokens += stage_tokens
@@ -46,9 +46,8 @@ def _check_method(method_id: str, cube: CubieCube) -> None:
         cube = cube.apply_moves(moves[applied:])
         applied = len(moves)
         assert result.length == sum(1 for t in stage_tokens if not standard.is_rotation(t))
-        done.append(stage.target)
         view = api.to_hold_view(cube, api.hold_frame(m)) if m.hold else cube
-        assert target_met(view, merge_items(list(reversed(done)))), f"{stage.name} 後目標不成立"
+        assert mask_met(view, stage.target.mask), f"{stage.name} 後目標不成立"
     assert cube.is_solved()
     assert sol.total_length == sum(s.length for s in sol.stages)
 
@@ -84,7 +83,8 @@ def test_hold_must_keep_orientation_axes(tmp_path: Path, monkeypatch: pytest.Mon
     from cube_solver.errors import MethodError
 
     (tmp_path / "bad.yaml").write_text(
-        "name: bad\nhold: x\nstages:\n  - name: a\n    solve: [DF]\n", encoding="utf-8"
+        f'name: bad\nhold: x\nstages:\n  - name: a\n    target: "{"?" * 54}"\n',
+        encoding="utf-8",
     )
     monkeypatch.setattr(stage_module, "PRESET_DIR", tmp_path)
     with pytest.raises(MethodError):
@@ -104,16 +104,35 @@ def test_new_method_needs_only_yaml(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     """只新增 YAML、不改程式：自訂一份「十字 → 角塊 → 其餘」的解法也能直接用。"""
     for p in stage_module.PRESET_DIR.glob("*.yaml"):
         (tmp_path / p.name).write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    # （sticker-mask-targets 改寫：solve 改成 target 遮罩；不累積，所以第 2 段包含十字）
     (tmp_path / "custom.yaml").write_text(
         """
 name: 自訂
 stages:
   - name: 十字
-    solve: [DF, DR, DB, DL]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      ??? ??? ??? ???
+      ?L? ?F? ?R? ?B?
+          ?D?
+          DDD
+          ?D?
   - name: 底角
-    solve: [DFR, DRB, DBL, DLF]
+    target: |2
+          ???
+          ???
+          ???
+      ??? ??? ??? ???
+      ??? ??? ??? ???
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
   - name: 其餘
-    solve: all
+    target_moves: ""
 """,
         encoding="utf-8",
     )
@@ -137,18 +156,14 @@ SCRAMBLES_WITHOUT_HOLD = 20
 
 
 def _check_method_without_hold(method_id: str, cube: CubieCube) -> None:
-    """不套用 hold：解法不含整顆轉動，各段目標直接以目前的拿法檢查。"""
-    from cube_solver.engine.coord_builder import target_met
-
+    """不套用 hold：解法不含整顆轉動，各段遮罩直接以目前的拿法檢查（不累積，改用 mask_met）。"""
     sol = api.solve(cube, method_id, use_hold=False)
     assert sol.complete
     assert sol.rotations == 0
     m = api.load_method(method_id)
-    done: list = []
     for stage, result in zip(m.stages, sol.stages, strict=True):
         cube = cube.apply_moves(standard.parse(result.moves_standard))
-        done.append(stage.target)
-        assert target_met(cube, merge_items(list(reversed(done)))), f"{stage.name} 後目標不成立"
+        assert mask_met(cube, stage.target.mask), f"{stage.name} 後目標不成立"
     assert cube.is_solved()
 
 
@@ -159,3 +174,20 @@ def test_random_scrambles_without_hold(method_id: str) -> None:
     rng = random.Random(f"no-hold-{method_id}")
     for _ in range(SCRAMBLES_WITHOUT_HOLD):
         _check_method_without_hold(method_id, random_cube(rng))
+
+
+@pytest.mark.parametrize("method_id", ["lbl", "cfop", "roux"])
+def test_each_stage_keeps_previous(method_id: str) -> None:
+    """不累積後，每段遮罩都要包含前面的成果：符合某段遮罩的狀態一定也符合前一段的遮罩。
+
+    遮罩是各位置要求的「且」，所以逐位置檢查「後一段允許的集合 ⊆ 前一段允許的集合」就是精確的蘊含。
+    """
+    from cube_solver.engine.mask import slot_rules
+
+    m = load_method(method_id)
+    for before, after in zip(m.stages, m.stages[1:], strict=False):
+        a, b = slot_rules(before.target.mask), slot_rules(after.target.mask)
+        for old, new in zip(a.corners + a.edges, b.corners + b.edges, strict=True):
+            assert old == 0 or (new != 0 and new & ~old == 0), (
+                f"{after.name} 沒有保留 {before.name}"
+            )

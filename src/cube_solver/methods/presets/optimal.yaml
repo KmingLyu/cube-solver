@@ -3,4 +3,13 @@ name: 最佳解
 display_order: 1
 stages:
   - name: 最佳解
-    solve: all
+    target: |2
+          UUU
+          UUU
+          UUU
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+      LLL FFF RRR BBB
+          DDD
+          DDD
+          DDD
