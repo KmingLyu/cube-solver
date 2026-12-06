@@ -147,6 +147,16 @@ class CubeModel:
         text = normalize_colors(facelets)
         self._stickers: dict[Sticker, str] = dict(zip(FACELET_STICKERS, text, strict=True))
 
+    @classmethod
+    def partial(cls, facelets: str) -> "CubeModel":
+        """建立可能含未填格子（`.`）的狀態，只用於顏色編輯的預覽。
+
+        不做顏色數量檢查（編輯到一半本來就不合法）；求解前一定會另外檢查。
+        """
+        model = cls.__new__(cls)
+        model._stickers = dict(zip(FACELET_STICKERS, facelets, strict=True))
+        return model
+
     def copy(self) -> "CubeModel":
         """複製一份，互不影響。"""
         other = CubeModel.__new__(CubeModel)

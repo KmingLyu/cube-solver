@@ -6,9 +6,16 @@ from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
 from cube_solver.colors import scheme
+from cube_solver.core.facelet import SOLVED_FACELETS
 from cube_solver.gui import theme
 from cube_solver.gui.cube_model import CubeModel
-from cube_solver.gui.cube_view import _DIRECTIONS, DEFAULT_CAMERA, CubeView, background_rgb
+from cube_solver.gui.cube_view import (
+    _DIRECTIONS,
+    DEFAULT_CAMERA,
+    UNFILLED,
+    CubeView,
+    background_rgb,
+)
 
 
 @pytest.fixture
@@ -89,3 +96,11 @@ def test_background_follows_theme(view: CubeView, qapp: QApplication) -> None:
         qapp.setStyleSheet(sheet)
         qapp.setPalette(palette)
         theme.reset_current()
+
+
+def test_unfilled_sticker_is_gray(view: CubeView) -> None:
+    """未填的格子（`.`）畫成灰色。"""
+    text = "." + SOLVED_FACELETS[1:]
+    view.set_model(CubeModel.partial(text))
+    color = _sticker(view, (-1, 1, -1), (0, 1, 0))  # U 面左上角
+    assert color == tuple(round(float(c), 3) for c in UNFILLED)

@@ -90,3 +90,17 @@ def test_cubies_for_view() -> None:
     assert len(cubies) == 26
     assert sum(len(stickers) for stickers in cubies.values()) == 54
     assert cubies[(1, 1, 1)] == {(1, 0, 0): "R", (0, 1, 0): "U", (0, 0, 1): "F"}
+
+
+# ── 含未填格子的預覽狀態（facelet-editor） ──────────────────────────
+
+
+def test_partial_model_keeps_unfilled() -> None:
+    """`partial` 可建立含 `.` 的狀態，facelets 原樣回傳；轉動時未填的格子跟著移動。"""
+    text = "." * 4 + "U" + "." * 4 + "R" * 9 + "F" * 9 + "." * 27
+    model = CubeModel.partial(text)
+    assert model.facelets() == text
+    model.apply("U")
+    moved = model.facelets()
+    assert moved.count(".") == text.count(".")
+    assert moved != text

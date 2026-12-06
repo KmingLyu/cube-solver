@@ -200,17 +200,17 @@ def test_unknown_token_error(qtbot: QtBot, make_window: Callable[..., MainWindow
     assert window.stage_texts() == []
 
 
-@pytest.mark.usefixtures("cross_preset")
-def test_invalid_facelets_error(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
-    """不合法的 facelet：顯示說明原因的錯誤。"""
+def test_invalid_facelets_error(make_window: Callable[..., MainWindow]) -> None:
+    """不合法的 facelet（貼上 54 個 U）：說明原因（中心格），編輯器不變。
+
+    facelet-editor 改寫：原本在已移除的 facelet 字串欄輸入後求解，現在改由貼上驗證同一件事。
+    """
     window = make_window()
-    window.input_tabs.setCurrentIndex(1)
-    window.facelet_edit.setPlainText("U" * 54)
-    _select(window.method_combo, "cross")
-    qtbot.mouseClick(window.solve_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: not window.is_solving(), timeout=SOLVE_TIMEOUT_MS)
-    assert window.message_is_error
-    assert "中心" in window.message_label.text()
+    before = window.facelet_editor.state.text()
+    window.paste_facelets("U" * 54)
+    assert "中心" in window.facelet_editor.check_label.text()
+    assert window.facelet_editor.check_label.property("role") == "error"
+    assert window.facelet_editor.state.text() == before
 
 
 def test_facelet_input_starts_from_state(
@@ -225,7 +225,7 @@ def test_facelet_input_starts_from_state(
     text = from_cubie(random_cube(random.Random(9)))
     window = make_window()
     window.input_tabs.setCurrentIndex(1)
-    window.facelet_edit.setPlainText(text)
+    window.facelet_editor.load(text)  # facelet-editor 改寫：原本是在 facelet 字串欄輸入
     _select(window.method_combo, "optimal")
     _select(window.strategy_combo, "kociemba")
     qtbot.mouseClick(window.solve_button, Qt.MouseButton.LeftButton)
@@ -338,12 +338,13 @@ def test_notation_switch_error_keeps_state(
 def test_facelets_not_translated(
     make_window: Callable[..., MainWindow], chinese_notation: str
 ) -> None:
-    """Facelet 字串不受記號切換影響。"""
+    """顏色編輯的狀態不受記號切換影響（facelet-editor 改寫：原本檢查 facelet 字串欄）。"""
     window = make_window()
-    text = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB"
-    window.facelet_edit.setPlainText(text)
+    model = CubeModel()
+    model.apply_all(["R", "U"])
+    window.facelet_editor.load(model.facelets())
     _select(window.notation_combo, chinese_notation)
-    assert window.facelet_edit.toPlainText() == text
+    assert window.facelet_editor.state.text() == model.facelets()
 
 
 def test_display_modes(
@@ -828,12 +829,16 @@ def test_random_scramble_from_solve_page(make_window: Callable[..., MainWindow])
 
 
 def test_menu_bar(make_window: Callable[..., MainWindow]) -> None:
-    """選單列依序為檔案、方塊、播放、檢視、說明，各含規格列出的項目。"""
+    """選單列依序為檔案、編輯、方塊、播放、檢視、說明，各含規格列出的項目。
+
+    facelet-editor 改寫：新增「編輯」選單（原本沒有），其他內容不變。
+    """
     window = make_window()
-    assert _menu_titles(window) == ["檔案", "方塊", "播放", "檢視", "說明"]
+    assert _menu_titles(window) == ["檔案", "編輯", "方塊", "播放", "檢視", "說明"]
     menus = {a.text(): [x.text() for x in a.menu().actions() if not x.isSeparator()]
              for a in window.menuBar().actions()}  # fmt: skip
     assert menus["檔案"] == ["偏好設定…", "結束"]
+    assert menus["編輯"] == ["復原", "重做", "複製 facelet", "貼上 facelet"]
     assert menus["方塊"] == ["隨機打亂", "重設為復原", "開始求解"]
     assert menus["播放"] == ["播放／暫停", "上一步", "下一步", "回到開頭", "跳到結尾"]
     assert menus["檢視"][:2] == ["準備方塊", "求解"]
@@ -972,16 +977,22 @@ def test_scramble_preview_error_names_token(make_window: Callable[..., MainWindo
 
 
 def test_facelet_live_preview(make_window: Callable[..., MainWindow]) -> None:
-    """合法 facelet 立即預覽；未滿 54 字只提示還差幾個字元。"""
+    """顏色編輯：還沒填完只提示還差幾格；填滿合法狀態即預覽該狀態。
+
+    facelet-editor 改寫：原本是 facelet 字串欄未滿 54 字時提示還差幾個字元。
+    """
     window = make_window()
     model = CubeModel()
     model.apply_all(["F", "R"])
+    text = model.facelets()
+    partial = "...." + text[4:]  # U 面前 4 格沒填（中心格在第 5 格，不受影響）
     window.input_tabs.setCurrentIndex(1)
-    window.facelet_edit.setPlainText(model.facelets()[:50])
-    assert "還差 4 個字元" in window.facelet_message.text()
-    window.facelet_edit.setPlainText(model.facelets())
-    assert window.view.model.facelets() == model.facelets()
-    assert window.facelet_message.isHidden()
+    window.facelet_editor.load(partial)
+    assert "還差 4 格" in window.facelet_editor.check_label.text()
+    assert window.facelet_editor.check_label.property("role") == "muted"
+    window.facelet_editor.load(text)
+    assert window.view.model.facelets() == text
+    assert window.facelet_editor.check().kind == "ok"
 
 
 def test_edit_scramble_clears_solution(solved_window: MainWindow) -> None:
@@ -1290,7 +1301,9 @@ def test_toggle_left_panel_action(qtbot: QtBot, make_window: Callable[..., MainW
     window = make_window()
     _show(qtbot, window)
     action = window.toggle_left_action
-    view_items = [a.text() for a in window.menuBar().actions()[3].menu().actions()]
+    # facelet-editor 改寫：原本用位置 actions()[3] 取「檢視」，新增「編輯」後改成依標題找
+    view_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "檢視")
+    view_items = [a.text() for a in view_menu.actions()]
     assert "顯示左欄" in view_items
     assert action.isCheckable() and action.isChecked()
     assert action.shortcut() == QKeySequence("Ctrl+\\")
@@ -1389,3 +1402,173 @@ def test_collapsed_settings_restored(make_window: Callable[..., MainWindow]) -> 
     again = make_window()
     assert again.solve_bar.is_collapsed()
     assert not again.summary_button.isHidden()
+
+
+# ══ facelet-editor：顏色編輯與主視窗 ══════════════════════════════════
+
+
+def test_input_modes_are_scramble_and_editor(make_window: Callable[..., MainWindow]) -> None:
+    """輸入方式為「打亂序列｜顏色編輯」；準備頁只剩一個文字輸入欄位。"""
+    window = make_window()
+    assert [b.text() for b in window.input_switch.buttons] == ["打亂序列", "顏色編輯"]
+    page = window.side_stack.widget(PAGE_PREPARE)
+    assert page.findChildren(QPlainTextEdit) == [window.scramble_edit]
+    assert page.findChildren(QLineEdit) == []
+    assert page.isAncestorOf(window.facelet_editor)
+
+
+def test_editor_preview_shows_unfilled(make_window: Callable[..., MainWindow]) -> None:
+    """編輯器把 F 面左上角填成紅色：3D 該格為紅色（R），其餘未填為「.」。"""
+    window = make_window()
+    window.input_tabs.setCurrentIndex(1)
+    editor = window.facelet_editor
+    editor.select_color(1)
+    with editor.state.step():
+        editor.state.set(18, "R")
+    editor.refresh()
+    shown = window.view.model.facelets()
+    assert shown[18] == "R"
+    assert shown == editor.state.text()
+    assert shown.count(".") == 47
+
+
+def test_solve_incomplete_editor_shows_reason(make_window: Callable[..., MainWindow]) -> None:
+    """顏色編輯還有未填的格子時求解：說明原因，不求解。"""
+    window = make_window()
+    window.input_tabs.setCurrentIndex(1)
+    window.solve()
+    assert not window.is_solving()
+    assert window.solution is None
+    assert window.message_is_error
+    assert "還差" in window.message_label.text()
+
+
+def test_load_editor_from_scramble(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("R U")
+    window.input_tabs.setCurrentIndex(1)
+    window.facelet_editor.load_button.click()
+    expected = CubeModel()
+    expected.apply_all(["R", "U"])
+    assert window.facelet_editor.state.text() == expected.facelets()
+
+
+def test_load_editor_from_bad_scramble(make_window: Callable[..., MainWindow]) -> None:
+    """打亂不合法：說明原因，編輯器不變。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R Q")
+    before = window.facelet_editor.state.text()
+    window.facelet_editor.load_button.click()
+    assert window.facelet_editor.state.text() == before
+    assert "Q" in window.facelet_editor.check_label.text()
+
+
+def test_reset_cube_resets_editor(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.reset_cube_action.trigger()
+    assert window.facelet_editor.state.facelets() == CubeModel().facelets()
+
+
+def test_editor_recolors_with_scheme(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    _select(window.color_combo, "white-bottom")
+    assert window.facelet_editor.swatches[0].text().startswith("黃")
+
+
+def _edit_editor(window: MainWindow, cells: dict[int, str]) -> None:
+    """在顏色編輯裡改幾格（算一步）。"""
+    editor = window.facelet_editor
+    with editor.state.step():
+        for i, face in cells.items():
+            editor.state.set(i, face)
+    editor.refresh()
+
+
+def test_editor_undo_redo_actions(make_window: Callable[..., MainWindow]) -> None:
+    """「編輯 → 復原／重做」：標準快捷鍵；作用在顏色編輯的步驟上。"""
+    window = make_window()
+    assert window.undo_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Undo)
+    assert window.redo_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Redo)
+    window.input_tabs.setCurrentIndex(1)
+    assert not window.undo_action.isEnabled()
+    _edit_editor(window, {0: "R", 1: "R", 2: "R"})
+    assert window.undo_action.isEnabled()
+    window.undo_action.trigger()
+    assert window.facelet_editor.state.text()[:3] == "..."
+    assert window.redo_action.isEnabled()
+    window.redo_action.trigger()
+    assert window.facelet_editor.state.text()[:3] == "RRR"
+
+
+def test_ctrl_z_in_scramble_is_text_undo(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """焦點在打亂欄位時按 Ctrl+Z：復原的是文字，顏色編輯不變。"""
+    window = make_window()
+    window.input_tabs.setCurrentIndex(1)
+    _edit_editor(window, {0: "R"})
+    window.input_tabs.setCurrentIndex(0)
+    _show(qtbot, window)
+    window.scramble_edit.setFocus()
+    qtbot.keyClicks(window.scramble_edit, "R")
+    qtbot.keyClick(window.scramble_edit, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert window.scramble_edit.toPlainText() == ""
+    assert window.facelet_editor.state.get(0) == "R"
+
+
+def test_copy_facelet(make_window: Callable[..., MainWindow]) -> None:
+    """未填滿時不能複製；合法時複製出 URFDLB 字串。"""
+    window = make_window()
+    assert not window.copy_facelet_action.isEnabled()
+    model = CubeModel()
+    model.apply_all(["R", "U", "F'"])
+    window.facelet_editor.load(model.facelets())
+    assert window.copy_facelet_action.isEnabled()
+    window.copy_facelet_action.trigger()
+    assert QApplication.clipboard().text() == model.facelets()
+
+
+def test_paste_facelet_any_symbols(make_window: Callable[..., MainWindow]) -> None:
+    """貼上用 W／R／G／Y／O／B 表示的合法字串：切到顏色編輯，狀態相同。"""
+    window = make_window()
+    model = CubeModel()
+    model.apply_all(["R", "U", "F'"])
+    colored = model.facelets().translate(str.maketrans("URFDLB", "WRGYOB"))
+    QApplication.clipboard().setText(colored)
+    window.set_page(PAGE_SOLVE)
+    window.paste_facelet_action.trigger()
+    assert window.current_page() == PAGE_PREPARE
+    assert window.input_mode() == "facelets"
+    assert window.facelet_editor.state.text() == model.facelets()
+
+
+def test_paste_invalid_facelet(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    before = window.facelet_editor.state.text()
+    QApplication.clipboard().setText("U" * 54)
+    window.paste_facelet_action.trigger()
+    assert "中心" in window.facelet_editor.check_label.text()
+    assert window.facelet_editor.state.text() == before
+
+
+def test_prepare_page_fits_current_input(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """打亂序列模式不會被較高的顏色編輯撐開：各元件依設計的間距排列，下一步緊接在輸入之後。"""
+    window = make_window()
+    _show(qtbot, window)
+    qtbot.wait(10)
+
+    def bottom(w: QWidget) -> int:
+        return _top(window, w) + w.height()
+
+    gap_next = _top(window, window.next_page_button) - bottom(window.random_button)
+    gap_edit = _top(window, window.scramble_edit) - bottom(window.input_switch)
+    assert gap_next <= theme.SPACE_XL + theme.SPACE_SM
+    assert gap_edit <= theme.SPACE_LG + 40  # 區塊間距 ＋ 區塊標題
+    # 切到顏色編輯再切回來，結果一樣
+    window.input_tabs.setCurrentIndex(1)
+    qtbot.wait(10)
+    window.input_tabs.setCurrentIndex(0)
+    qtbot.wait(10)
+    assert _top(window, window.next_page_button) - bottom(window.random_button) == gap_next

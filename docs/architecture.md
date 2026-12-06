@@ -103,7 +103,8 @@ cube-solver/
 │   ├── colors/               # 顏色配置（拿法）：scheme.py、presets/*.yaml
 │   ├── api.py                # solve()、random_scramble()
 │   └── gui/                  # 主視窗（選單、兩頁）、各頁 widget（prepare_page、solve_bar、
-│                             # solution_panel、playback_bar）、偏好設定、主題（theme）、圖示、
+│                             # solution_panel、playback_bar）、顏色編輯器（facelet_editor）、
+│                             # 偏好設定、主題（theme）、圖示、
 │                             # 3D view、播放邏輯、解法文字、顯示模型、啟動進度、設定
 ├── data/                     # 開發時可用 DATA_DIR=./data 存表（gitignore）
 └── tests/
@@ -133,6 +134,8 @@ M1～M8 已在導入 OpenSpec 前完成，各自的驗收條件已轉成 `opensp
 | `app-icon` | App 圖示 |
 | `sticker-mask-targets` | 解法目標改用貼紙遮罩（唯一寫法）、各段不累積、指定狀態（花樣）、Kociemba 只用於單一狀態 |
 | `ui-redesign` | 介面改版：選單列與快捷鍵、偏好設定視窗、「準備方塊／求解」兩頁、即時預覽、可點選的步驟、主題（跟隨系統淺／深色）、不用框線分組 |
+| `resizable-panes` | 左欄寬度可拖拉（分隔線滑過才出現）、左欄可收起（⌘\）、求解設定可摺疊成一行摘要、細捲軸 |
+| `facelet-editor` | 顏色編輯器取代 facelet 字串欄：十字展開圖與色票、拖曳上色、即時檢查、從打亂載入、「編輯」選單的復原與複製／貼上 facelet |
 
 ## 4. 待確認事項
 
@@ -151,7 +154,6 @@ CFOP 的 F2L 整段搜尋實測最慢約 29 秒，60 秒留一倍餘裕。最佳
 **之後可做的介面功能（2026-12-06，ui-redesign 時提出）**：
 
 - [ ] **求解中取消**：目前背景求解無法中斷；要做必須讓搜尋迴圈定期檢查取消旗標（牽動 `search/`），介面再加「取消」按鈕
-- [ ] **facelet 編輯器**：用滑鼠點選上色的展開圖取代 facelet 字串欄，加上「編輯 → 複製／貼上 facelet」（下一個 change `facelet-editor`）
 
 **待決定（2026-11-22，sticker-mask-targets 實作時提出）**：
 

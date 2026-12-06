@@ -14,7 +14,6 @@
 3D view 由外部注入：正式執行時是 `CubeView`（OpenGL），測試時換成不需要 OpenGL 的假 view。
 """
 
-import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -156,6 +155,7 @@ class MainWindow(QMainWindow):
         self._connect()
         self._restore_geometry()
         self.set_page(PAGE_PREPARE, reveal=False)
+        self._update_edit_actions()
         self._update_solve_enabled()
         self._update_playback_enabled()
 
@@ -241,8 +241,7 @@ class MainWindow(QMainWindow):
         self.display_buttons = prefs.display_buttons
         self.scramble_edit = prep.scramble_edit
         self.scramble_message = prep.scramble_message
-        self.facelet_edit = prep.facelet_edit
-        self.facelet_message = prep.facelet_message
+        self.facelet_editor = prep.facelet_editor
         self.input_tabs = prep.input_tabs
         self.input_switch = prep.input_switch
         self.random_button = prep.random_button
@@ -326,6 +325,25 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.preferences_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
+
+        # 編輯：作用在顏色編輯上。焦點在文字欄位時，⌘Z 會被文字欄位留給自己（文字的復原）
+        edit_menu = bar.addMenu("編輯")
+        self.undo_action = self._action(
+            "復原", self.facelet_editor.undo, QKeySequence.StandardKey.Undo
+        )
+        self.redo_action = self._action(
+            "重做", self.facelet_editor.redo, QKeySequence.StandardKey.Redo
+        )
+        # 複製／貼上不設快捷鍵，避免和文字的 ⌘C／⌘V 衝突
+        self.copy_facelet_action = self._action("複製 facelet", self.copy_facelets)
+        self.paste_facelet_action = self._action(
+            "貼上 facelet", lambda: self.paste_facelets(QGuiApplication.clipboard().text())
+        )
+        edit_menu.addAction(self.undo_action)
+        edit_menu.addAction(self.redo_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.copy_facelet_action)
+        edit_menu.addAction(self.paste_facelet_action)
 
         cube_menu = bar.addMenu("方塊")
         self.random_action = self._action("隨機打亂", self.random_scramble, "Ctrl+R")
@@ -437,6 +455,7 @@ class MainWindow(QMainWindow):
         self._color_scheme = current.id
         self.color_combo.setCurrentIndex(self.color_combo.findData(current.id))
         self._view.set_colors(current)
+        self.facelet_editor.set_scheme(current)
 
     def _connect(self) -> None:
         self._kept_strategy = str(self.strategy_combo.currentData())
@@ -464,7 +483,10 @@ class MainWindow(QMainWindow):
         self.copy_button.clicked.connect(self.copy_solution)
         self.panel.stepClicked.connect(self.jump_to_step)
         self.scramble_edit.textChanged.connect(self._refresh_preview)
-        self.facelet_edit.textChanged.connect(self._refresh_preview)
+        self.facelet_editor.changed.connect(self._refresh_preview)
+        self.facelet_editor.changed.connect(self._update_edit_actions)
+        self.input_tabs.currentChanged.connect(self._update_edit_actions)
+        self.facelet_editor.loadFromScrambleRequested.connect(self.load_editor_from_scramble)
         self.input_tabs.currentChanged.connect(self._refresh_preview)
         self.elapsed_timer.timeout.connect(self._update_elapsed)
 
@@ -656,7 +678,8 @@ class MainWindow(QMainWindow):
         if self.input_mode() == "scramble":
             model = self._parse_scramble()
         else:
-            model = self._parse_facelets()
+            # 顏色編輯：編輯中的狀態原樣預覽，沒填的格子在 3D 上是灰色
+            model = CubeModel.partial(self.facelet_editor.state.text())
         if model is None or model.facelets() == self._preview.facelets():
             return
         self._preview = model
@@ -681,31 +704,41 @@ class MainWindow(QMainWindow):
         message.hide()
         return model
 
-    def _parse_facelets(self) -> CubeModel | None:
-        message = self.facelet_message
-        text = "".join(self.facelet_edit.toPlainText().split())
-        if not text:
-            message.hide()
-            return CubeModel()
-        if len(text) < FACELET_COUNT:
-            # 打到一半不算錯：只提示還差幾個，不用錯誤的顏色
-            message.setText(f"還差 {FACELET_COUNT - len(text)} 個字元")
-            theme.set_role(message, "muted")
-            message.show()
-            return None
-        theme.set_role(message, "error")
-        if len(text) > FACELET_COUNT:
-            message.setText(f"多了 {len(text) - FACELET_COUNT} 個字元，facelet 字串需要 54 個")
-            message.show()
-            return None
+    def load_editor_from_scramble(self) -> None:
+        """把目前打亂序列的結果填進顏色編輯；打亂不合法時說明原因、編輯器不變。
+
+        用核心的狀態（不含整顆轉動造成的視角）轉回 facelet，中心格才會是 URFDLB 的順序。
+        """
         try:
-            cube = api.parse_state(text).cube
+            cube = api.parse_state(self.scramble_edit.toPlainText(), self._notes()).cube
         except CubeSolverError as e:
-            message.setText(self._format_error(e))
-            message.show()
-            return None
-        message.hide()
-        return CubeModel(from_cubie(cube))
+            self.facelet_editor.show_error(self._format_error(e))
+            return
+        self.facelet_editor.load(from_cubie(cube))
+
+    def copy_facelets(self) -> None:
+        """顏色編輯填好且合法時，把 54 字元的 URFDLB 字串放到剪貼簿。"""
+        if self.facelet_editor.check().kind == "ok":
+            QGuiApplication.clipboard().setText(self.facelet_editor.state.text())
+
+    def _update_edit_actions(self) -> None:
+        """復原／重做只在顏色編輯有步驟時可用；複製只在填好且合法時可用。"""
+        editing = self.input_mode() == "facelets"
+        state = self.facelet_editor.state
+        self.undo_action.setEnabled(editing and state.can_undo())
+        self.redo_action.setEnabled(editing and state.can_redo())
+        self.copy_facelet_action.setEnabled(self.facelet_editor.check().kind == "ok")
+
+    def paste_facelets(self, text: str) -> None:
+        """貼上 facelet 字串（任意 6 種符號，依中心格對應）：合法就切到顏色編輯並填入。"""
+        try:
+            facelets = from_cubie(api.parse_state("".join(text.split())).cube)
+        except CubeSolverError as e:
+            self.facelet_editor.show_error(self._format_error(e))
+            return
+        self.set_page(PAGE_PREPARE)
+        self.input_tabs.setCurrentIndex(1)
+        self.facelet_editor.load(facelets)
 
     # ── 記號 ──────────────────────────────────────────────────────
 
@@ -774,6 +807,7 @@ class MainWindow(QMainWindow):
         if hold_changed and self.solution is not None and api.method_has_hold(self.solution.method):
             self._clear_solution("顏色配置改變了拿法，請重新求解。")
         self._view.set_colors(new)
+        self.facelet_editor.set_scheme(new)
 
     def _clear_solution(self, message: str) -> None:
         """清除解法、播放器與時間軸，3D 回到目前輸入的預覽。"""
@@ -792,7 +826,7 @@ class MainWindow(QMainWindow):
     def reset_cube(self) -> None:
         """重設為復原：清空輸入與解法，3D 為復原狀態。"""
         self.scramble_edit.clear()
-        self.facelet_edit.clear()
+        self.facelet_editor.reset_solved()
         self._preview = CubeModel()
         self._clear_solution("")
 
@@ -821,11 +855,12 @@ class MainWindow(QMainWindow):
             return
         facelets = None
         if self.input_mode() == "facelets":
-            facelets = self.facelet_edit.toPlainText().strip()
-            # 換成 URFDLB 面名，播放起點才會對（輸入可以用任何 6 種字元）；
-            # 不合法時照原樣送出，由求解回報錯誤原因
-            with contextlib.suppress(CubeSolverError):
-                facelets = from_cubie(api.parse_state(facelets).cube)
+            # 顏色編輯沒填滿或不合法就不求解，直接說明原因（與編輯器下方的訊息相同）
+            check = self.facelet_editor.check()
+            if check.kind != "ok":
+                self._show_message(check.message, error=True)
+                return
+            facelets = self.facelet_editor.state.facelets()
         request = SolveRequest(
             state=facelets if facelets is not None else self.scramble_edit.toPlainText(),
             method=str(self.method_combo.currentData()),

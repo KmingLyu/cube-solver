@@ -24,6 +24,8 @@ from cube_solver.gui.cube_model import CubeModel, Vec, turn_for
 Rgba = tuple[float, float, float, float]
 INNER = (0.08, 0.08, 0.08, 1.0)
 """小方塊內側（沒有貼紙）的顏色。"""
+UNFILLED = (0.55, 0.55, 0.58, 1.0)
+"""顏色編輯時還沒填的格子（灰色）。"""
 HALF = 0.47
 """小方塊的半邊長；小於 0.5，讓相鄰小方塊之間有一點縫隙。"""
 FRAME_MS = 16
@@ -125,7 +127,11 @@ class CubeView(gl.GLViewWidget):
         for pos, stickers in model.cubies().items():
             colors = []
             for direction in _DIRECTIONS:
-                color = self._colors[stickers[direction]] if direction in stickers else INNER
+                if direction in stickers:
+                    # 找不到面代號（顏色編輯中還沒填的 `.`）就畫成灰色
+                    color = self._colors.get(stickers[direction], UNFILLED)
+                else:
+                    color = INNER
                 colors += [color, color]  # 每面 2 個三角形
             item = self._items[pos]
             item.setMeshData(

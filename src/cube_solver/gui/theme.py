@@ -225,6 +225,10 @@ QToolButton[role="icon"] {{ padding: 4px; }}
 QPushButton[role="ghost"]:hover, QToolButton[role="ghost"]:hover,
 QToolButton[role="icon"]:hover {{ background: {t.control}; color: {t.text}; }}
 
+QToolButton[role="swatch"] {{
+    background: transparent; color: {t.text_secondary}; padding: 4px 8px; border-radius: {r}px;
+}}
+QToolButton[role="swatch"]:checked {{ background: {t.control}; color: {t.text}; font-weight: 600; }}
 QPushButton[role="summary"] {{ text-align: left; padding: 6px 10px; }}
 QToolButton[role="steptab"] {{
     background: transparent; color: {t.text_secondary}; border: none; border-radius: 0;
