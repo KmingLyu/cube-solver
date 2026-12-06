@@ -19,7 +19,7 @@ a = Analysis(  # noqa: F821
     [os.path.join(SPECPATH, "launcher.py")],  # noqa: F821
     pathex=[os.path.join(ROOT, "src")],
     # 解法、記號、顏色配置的 YAML preset 與視窗圖示是資料檔，要一起帶走
-    datas=collect_data_files("cube_solver", includes=["**/*.yaml", "gui/assets/*.png"]),
+    datas=collect_data_files("cube_solver", includes=["**/*.yaml", "gui/assets/*.png", "gui/assets/icons/*.svg"]),
     hiddenimports=["pyqtgraph.opengl", "cube_solver.gui.app"],
     # numba 的 cache=True 需要找得到原始碼檔：cube_solver 以 .py 原始碼收集（不放進壓縮包），
     # 快取再由 NUMBA_CACHE_DIR 導到使用者資料夾（見 cube_solver/paths.py）

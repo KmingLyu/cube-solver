@@ -1,8 +1,8 @@
-"""使用者設定：轉動記號、解法顯示方式與顏色配置，存成資料夾裡的 settings.ini。"""
+"""使用者設定：轉動記號、解法顯示方式、顏色配置與視窗大小，存成資料夾裡的 settings.ini。"""
 
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QByteArray, QRect, QSettings
 
 from cube_solver.colors.scheme import STANDARD_ID
 
@@ -48,3 +48,31 @@ class UiSettings:
     def color_scheme(self, value: str) -> None:
         self._qs.setValue("color_scheme", value)
         self._qs.sync()
+
+    @property
+    def window_rect(self) -> QRect | None:
+        """上次關閉時的視窗位置與大小；沒有或無效時為 None。
+
+        不用 `saveGeometry()`：它還原時會依當下的螢幕調整大小，結果不好預測。
+        """
+        value = self._qs.value("window_rect")
+        return value if isinstance(value, QRect) and value.isValid() else None
+
+    @window_rect.setter
+    def window_rect(self, value: QRect) -> None:
+        self._qs.setValue("window_rect", value)
+        self._qs.sync()
+
+    @property
+    def splitter(self) -> QByteArray | None:
+        """左右兩欄的比例（`QSplitter.saveState()` 的結果）；沒有時為 None。"""
+        return self._bytes("splitter")
+
+    @splitter.setter
+    def splitter(self, value: QByteArray) -> None:
+        self._qs.setValue("splitter", value)
+        self._qs.sync()
+
+    def _bytes(self, key: str) -> QByteArray | None:
+        value = self._qs.value(key)
+        return value if isinstance(value, QByteArray) and not value.isEmpty() else None

@@ -1,47 +1,62 @@
-"""主視窗：輸入、求解設定、背景求解、解法列表、3D 播放與記號切換。
+"""主視窗：選單列、兩個頁面（準備方塊／求解）、固定在右側的 3D 方塊，以及所有的狀態與邏輯。
+
+版面（頂部只有導覽；左欄由上到下就是操作順序；3D 永遠在同一個位置）：
+
+    ┌ 頂部列：① 準備方塊 › ② 求解（只有導覽）                       ┐
+    ├ 左欄：輸入方式→輸入→下一步   │ 3D 方塊（固定）              [⟲] ┤
+    │ 或：設定→開始求解→結果        │ （求解頁）時間軸＋播放控制        │
+    └──────────────────────────────┴──────────────────────────────────┘
+
+各頁的 widget 只負責顯示；求解、播放、記號、配色與預覽的邏輯都在這裡，
+測試因此可以只透過 `window.*` 驗證（舊的屬性名稱保留在 `_expose_widgets()`）。
 
 演算法一律透過 `cube_solver.api`；記號轉換用 `cube_solver.notation.mapping`（與求解同一套規則）。
 3D view 由外部注入：正式執行時是 `CubeView`（OpenGL），測試時換成不需要 OpenGL 的假 view。
 """
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QRect, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
-    QButtonGroup,
-    QCheckBox,
-    QComboBox,
-    QGroupBox,
     QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
     QMainWindow,
-    QPlainTextEdit,
+    QMenu,
+    QMessageBox,
     QPushButton,
-    QRadioButton,
-    QSlider,
-    QTabWidget,
+    QSplitter,
+    QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from cube_solver import api
 from cube_solver.colors import scheme
+from cube_solver.core.facelet import from_cubie
 from cube_solver.errors import CubeSolverError
+from cube_solver.gui import icons, stage_text, theme
 from cube_solver.gui.cube_model import CubeModel
-from cube_solver.gui.player import MAX_SPEED, MIN_SPEED, Player
+from cube_solver.gui.playback_bar import SPEED_STEP, PlaybackBar, icon_button
+from cube_solver.gui.player import Player
+from cube_solver.gui.preferences import DISPLAY_LABELS, PreferencesDialog
+from cube_solver.gui.prepare_page import PreparePage
 from cube_solver.gui.settings import DISPLAY_MODES, UiSettings
+from cube_solver.gui.solution_panel import SolutionPanel
+from cube_solver.gui.solve_bar import SolveBar
 from cube_solver.gui.solve_worker import FunctionThread
-from cube_solver.notation import mapping
+from cube_solver.gui.widgets import StepTabs
+from cube_solver.notation import mapping, standard
 
-FACES = "URFDLB"
-SPEED_STEP = 0.25
-"""速度滑桿的刻度：0.25× 一格。"""
-DISPLAY_LABELS = {"custom": "自訂代號", "standard": "標準記號", "both": "兩者並列"}
-STRATEGIES = [("ida", "IDA*（保證最佳，較慢）"), ("kociemba", "Kociemba（快速，不保證最佳）")]
+PAGE_PREPARE = 0
+PAGE_SOLVE = 1
+PAGE_LABELS = ["準備方塊", "求解"]
+DEFAULT_WINDOW_SIZE = (1280, 760)
+"""第一次開啟（或保存的大小無效）時的視窗大小。"""
+FACELET_COUNT = 54
 
 
 @dataclass(frozen=True)
@@ -55,7 +70,7 @@ class SolveRequest:
     allow_rotations: bool
     strategy: str
     facelets: str | None
-    """facelet 輸入時為該字串，播放起點直接用它。"""
+    """facelet 輸入時為該字串（已換成 URFDLB 面名），播放起點直接用它。"""
     use_hold: bool = True
     """是否套用解法的 hold；選自訂顏色配置時為 False（以使用者的拿法求解）。"""
 
@@ -95,7 +110,7 @@ class MainWindow(QMainWindow):
         """
         Args:
             view: 3D view（需符合 `CubeViewLike`）。
-            settings: 使用者設定（記號、顯示方式）。
+            settings: 使用者設定（記號、顯示方式、顏色配置、視窗大小）。
             tables_ready: 表是否已就緒；未就緒時不能求解。
         """
         super().__init__()
@@ -109,194 +124,261 @@ class MainWindow(QMainWindow):
         self.player: Player | None = None
         self._request: SolveRequest | None = None
         self.message_is_error = False
+        self._preview = CubeModel()
+        """輸入目前代表的狀態（最後一個合法的輸入）；沒有解法時 3D 顯示它。"""
+        self._elapsed = QElapsedTimer()
+        self.elapsed_timer = QTimer(self)
+        """求解中更新「已經過幾秒」。"""
+        # 每 250 ms 檢查一次：Qt 的一般計時器可能提早約 5% 觸發，若每 1000 ms 一次，
+        # 第一次會在 950 ms 左右、算出 0 秒，秒數就會整整落後一拍
+        self.elapsed_timer.setInterval(250)
 
-        self._build_widgets()
+        self.preferences = PreferencesDialog(self)
+        self.prepare = PreparePage()
+        self.solve_bar = SolveBar()
+        self.panel = SolutionPanel()
+        self.playback = PlaybackBar()
+        self._build_layout()
+        self._expose_widgets()
+        self._build_menus()
         self._load_choices()
         self._connect()
+        self._restore_geometry()
+        self.set_page(PAGE_PREPARE)
         self._update_solve_enabled()
         self._update_playback_enabled()
 
     # ── 版面 ──────────────────────────────────────────────────────
 
-    def _build_widgets(self) -> None:
-        # 拿法：顏色配置決定每個方向是什麼顏色；自訂配置時解法以這個拿法求解
-        self.color_combo = QComboBox()
-        self.color_message = QLabel()
-        self.color_message.setStyleSheet("color: #c62828")
-        self.color_message.setWordWrap(True)
-        self.color_message.hide()
-        color_box = QGroupBox("拿法與顏色")
-        color_layout = QVBoxLayout(color_box)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("顏色配置"))
-        row.addWidget(self.color_combo, 1)
-        color_layout.addLayout(row)
-        color_hint = QLabel(
-            "「標準」為白上綠前，解法照常套用預設拿法；自訂配置時打亂與解法都用你的拿法。"
-        )
-        color_hint.setWordWrap(True)
-        color_hint.setStyleSheet("color: gray")
-        color_layout.addWidget(color_hint)
-        color_layout.addWidget(self.color_message)
+    def _build_layout(self) -> None:
+        # 頂部列只放導覽（共同區域：這一列裡的東西會被看成全域的），頁面的操作一律在左欄
+        self.page_switch = StepTabs(PAGE_LABELS)
+        self.top_bar = QWidget()
+        top = self.top_bar
+        top.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        top.setProperty("role", "topbar")
+        row = QHBoxLayout(top)
+        row.setContentsMargins(theme.SPACE_LG, 0, theme.SPACE_LG, 0)
+        row.addWidget(self.page_switch, 0, Qt.AlignmentFlag.AlignBottom)
+        row.addStretch(1)
 
-        # 記號設定：轉動記號與解法顯示方式放在一起（同屬「記號」）
-        self.notation_combo = QComboBox()
-        self.display_buttons = QButtonGroup(self)
-        display_row = QHBoxLayout()
-        for mode in DISPLAY_MODES:
-            radio = QRadioButton(DISPLAY_LABELS[mode])
-            radio.setProperty("mode", mode)
-            self.display_buttons.addButton(radio)
-            display_row.addWidget(radio)
-        self.notation_message = QLabel()
-        self.notation_message.setStyleSheet("color: #c62828")
-        self.notation_message.setWordWrap(True)
-        self.notation_message.hide()
-        notation_box = QGroupBox("記號")
-        notation_layout = QVBoxLayout(notation_box)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("轉動記號"))
-        row.addWidget(self.notation_combo, 1)
-        notation_layout.addLayout(row)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("解法顯示"))
-        row.addLayout(display_row, 1)
-        notation_layout.addLayout(row)
-        hint = QLabel("套用至打亂輸入、隨機打亂與解法顯示；沒有對應代號的轉法保留標準記號。")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: gray")
-        notation_layout.addWidget(hint)
-        notation_layout.addWidget(self.notation_message)
+        # 左欄：準備頁的輸入／求解頁的「設定 → 開始求解 → 結果」
+        solve_side = QWidget()
+        sc = QVBoxLayout(solve_side)
+        sc.setContentsMargins(0, 0, 0, 0)
+        sc.setSpacing(0)
+        sc.addWidget(self.solve_bar)
+        sc.addSpacing(theme.SPACE_XL)
+        sc.addWidget(self.panel, 1)
+        self.side_stack = QStackedWidget()
+        self.side_stack.addWidget(self.prepare)
+        self.side_stack.addWidget(solve_side)
+        left = QWidget()
+        left.setMinimumWidth(340)
+        col = QVBoxLayout(left)
+        col.setContentsMargins(theme.SPACE_LG, theme.SPACE_LG, theme.SPACE_SM, theme.SPACE_LG)
+        col.addWidget(self.side_stack)
 
-        # 輸入：打亂序列 / facelet 字串
-        self.scramble_edit = QPlainTextEdit()
-        self.scramble_edit.setPlaceholderText("例如 R U R' F2 D（可用自訂代號，也可含 x/y/z）")
-        self.scramble_edit.setFixedHeight(60)
-        self.random_button = QPushButton("隨機打亂")
-        scramble_page = QWidget()
-        page = QVBoxLayout(scramble_page)
-        page.addWidget(self.scramble_edit)
-        page.addWidget(self.random_button, 0, Qt.AlignmentFlag.AlignRight)
-        self.facelet_edit = QPlainTextEdit()
-        self.facelet_edit.setPlaceholderText("54 字元，依 URFDLB 順序，例如 UUUUUUUUURRRRRRRRR…")
-        self.facelet_edit.setFixedHeight(60)
-        facelet_page = QWidget()
-        QVBoxLayout(facelet_page).addWidget(self.facelet_edit)
-        self.input_tabs = QTabWidget()
-        self.input_tabs.addTab(scramble_page, "打亂序列")
-        self.input_tabs.addTab(facelet_page, "Facelet 字串")
+        # 右欄：3D 固定不動；只作用於 3D 的播放控制放在它下方
+        # （準備頁放同高度的空白，3D 在兩頁的大小才會一樣）
+        self.bottom_stack = QStackedWidget()
+        self.bottom_stack.addWidget(QWidget())
+        self.bottom_stack.addWidget(self.playback)
+        # 「重設視角」放在 3D 區的右上角：與方塊狀態無關，所以不跟播放鍵放一起
+        self.reset_view_button = icon_button("reset-view", "重設視角")
+        self.reset_view_button.setParent(self.view)
+        self.view.installEventFilter(self)
+        right = QWidget()
+        col = QVBoxLayout(right)
+        col.setContentsMargins(theme.SPACE_MD, theme.SPACE_LG, theme.SPACE_LG, theme.SPACE_LG)
+        col.setSpacing(theme.SPACE_MD)
+        col.addWidget(self.view, 1)
+        col.addWidget(self.bottom_stack)
 
-        # 求解設定
-        self.method_combo = QComboBox()
-        self.strategy_combo = QComboBox()
-        for value, label in STRATEGIES:
-            self.strategy_combo.addItem(label, value)
-        self.face_checks: dict[str, QCheckBox] = {}
-        faces_row = QHBoxLayout()
-        for face in FACES:
-            check = QCheckBox(face)
-            check.setChecked(True)
-            self.face_checks[face] = check
-            faces_row.addWidget(check)
-        self.allowed_edit = QLineEdit()
-        self.allowed_edit.setPlaceholderText("或直接輸入，例如 <R,U> 或 R U2 F")
-        self.rotations_check = QCheckBox("允許整顆轉動（x/y/z）")
-        restrict_box = QGroupBox("限定轉法")
-        restrict = QVBoxLayout(restrict_box)
-        restrict.addLayout(faces_row)
-        restrict.addWidget(self.allowed_edit)
-        restrict.addWidget(self.rotations_check)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(1)
+        self.splitter.addWidget(left)
+        self.splitter.addWidget(right)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([440, DEFAULT_WINDOW_SIZE[0] - 440])
 
-        self.solve_button = QPushButton("求解")
-        self.solve_button.setDefault(True)
-        self.message_label = QLabel()
-        self.message_label.setWordWrap(True)
-
-        controls = QVBoxLayout()
-        controls.addWidget(color_box)
-        controls.addWidget(notation_box)
-        controls.addWidget(self.input_tabs)
-        settings_row = QHBoxLayout()
-        settings_row.addWidget(QLabel("解法"))
-        settings_row.addWidget(self.method_combo, 1)
-        # Kociemba 只能用在「只有一段、且是整顆復原」的解法（例如最佳解）；其他解法只能選 IDA*
-        self.strategy_label = QLabel("策略")
-        settings_row.addWidget(self.strategy_label)
-        settings_row.addWidget(self.strategy_combo, 1)
-        controls.addLayout(settings_row)
-        controls.addWidget(restrict_box)
-        controls.addWidget(self.solve_button)
-        controls.addWidget(self.message_label)
-        controls.addStretch(1)
-
-        # 3D 與播放控制
-        self.start_button = QPushButton("⏮")
-        self.prev_button = QPushButton("◀")
-        self.play_button = QPushButton("▶ 播放")
-        self.next_button = QPushButton("▶")
-        self.end_button = QPushButton("⏭")
-        for button, tip in (
-            (self.start_button, "回到開頭"),
-            (self.prev_button, "上一步"),
-            (self.next_button, "下一步"),
-            (self.end_button, "跳到結尾"),
-        ):
-            button.setToolTip(tip)
-        buttons = QHBoxLayout()
-        for button in (
-            self.start_button,
-            self.prev_button,
-            self.play_button,
-            self.next_button,
-            self.end_button,
-        ):
-            buttons.addWidget(button)
-        self.step_label = QLabel()
-        buttons.addWidget(self.step_label, 1, Qt.AlignmentFlag.AlignRight)
-        # 重設視角與方塊狀態無關，放在播放按鈕之外
-        self.reset_view_button = QPushButton("重設視角")
-        self.reset_view_button.setToolTip("把滑鼠旋轉過的視角回到預設方位")
-        buttons.addWidget(self.reset_view_button)
-        # 分段時間軸：每段一個按鈕，寬度依步數
-        self.timeline = QHBoxLayout()
-        self.timeline.setSpacing(2)
-        self.timeline_buttons: list[QPushButton] = []
-        self.speed_slider = QSlider(Qt.Orientation.Horizontal)
-        self.speed_slider.setRange(round(MIN_SPEED / SPEED_STEP), round(MAX_SPEED / SPEED_STEP))
-        self.speed_slider.setValue(round(1 / SPEED_STEP))
-        self.speed_label = QLabel("1×")
-        speed_row = QHBoxLayout()
-        speed_row.addWidget(QLabel("速度"))
-        speed_row.addWidget(self.speed_slider, 1)
-        speed_row.addWidget(self.speed_label)
-        viewer = QVBoxLayout()
-        viewer.addWidget(self.view, 1)
-        viewer.addLayout(self.timeline)
-        viewer.addLayout(buttons)
-        viewer.addLayout(speed_row)
-
-        # 解法
-        self.summary_label = QLabel()
-        self.summary_label.setWordWrap(True)
-        self.optimality_label = QLabel()
-        self.optimality_label.setWordWrap(True)
-        self.stage_list = QListWidget()
-        result = QVBoxLayout()
-        title = QLabel("解法")
-        title.setStyleSheet("font-weight: bold")
-        result.addWidget(title)
-        result.addWidget(self.summary_label)
-        result.addWidget(self.optimality_label)
-        result.addWidget(self.stage_list, 1)
-
-        root = QHBoxLayout()
-        root.addLayout(controls, 3)
-        root.addLayout(viewer, 4)
-        root.addLayout(result, 3)
         central = QWidget()
-        central.setLayout(root)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(top)
+        root.addWidget(self.splitter, 1)
         self.setCentralWidget(central)
-        self.resize(1280, 720)
+
+    def _expose_widgets(self) -> None:
+        """對外（測試）用的屬性：控制項搬到子元件後仍可用原本的名稱存取。"""
+        prefs, prep, bar, panel, play = (
+            self.preferences,
+            self.prepare,
+            self.solve_bar,
+            self.panel,
+            self.playback,
+        )
+        self.color_combo = prefs.color_combo
+        self.color_message = prefs.color_message
+        self.notation_combo = prefs.notation_combo
+        self.notation_message = prefs.notation_message
+        self.display_buttons = prefs.display_buttons
+        self.scramble_edit = prep.scramble_edit
+        self.scramble_message = prep.scramble_message
+        self.facelet_edit = prep.facelet_edit
+        self.facelet_message = prep.facelet_message
+        self.input_tabs = prep.input_tabs
+        self.input_switch = prep.input_switch
+        self.random_button = prep.random_button
+        self.next_page_button = prep.next_page_button
+        self.method_combo = bar.method_combo
+        self.strategy_label = bar.strategy_label
+        self.strategy_combo = bar.strategy_combo
+        self.face_checks = bar.face_checks
+        self.allowed_edit = bar.allowed_edit
+        self.rotations_check = bar.rotations_check
+        self.restrict_button = bar.restrict_button
+        self.solve_button = bar.solve_button
+        self.message_label = panel.message_label
+        self.total_label = panel.total_label
+        self.summary_label = panel.summary_label
+        self.optimality_label = panel.optimality_label
+        self.copy_button = panel.copy_button
+        self.start_button = play.start_button
+        self.prev_button = play.prev_button
+        self.play_button = play.play_button
+        self.next_button = play.next_button
+        self.end_button = play.end_button
+        self.step_label = play.step_label
+        self.speed_slider = play.speed_slider
+        self.speed_label = play.speed_label
+
+    @property
+    def timeline_buttons(self) -> list[QPushButton]:
+        """時間軸的分段按鈕（每次求解後重建）。"""
+        return self.playback.timeline_buttons
+
+    def step_buttons(self) -> list[QToolButton]:
+        """解法面板的步驟小方塊。"""
+        return self.panel.step_buttons()
+
+    def page_widgets(self, page: int) -> list[QWidget]:
+        """某一頁的內容（左欄、3D 下方）。"""
+        stacks = (self.side_stack, self.bottom_stack)
+        return [w for s in stacks if (w := s.widget(page)) is not None]
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802  # Qt 的命名
+        """3D view 改變大小時，把「重設視角」固定在右上角。"""
+        if watched is self.view and event.type() == QEvent.Type.Resize:
+            button = self.reset_view_button
+            button.adjustSize()
+            button.move(self.view.width() - button.width() - theme.SPACE_SM, theme.SPACE_SM)
+        return super().eventFilter(watched, event)
+
+    # ── 選單 ──────────────────────────────────────────────────────
+
+    def _action(
+        self,
+        text: str,
+        slot: Callable[[], object],
+        shortcut: str | QKeySequence | QKeySequence.StandardKey | None = None,
+        role: QAction.MenuRole | None = None,
+    ) -> QAction:
+        action = QAction(text, self)
+        action.triggered.connect(lambda _checked=False: slot())
+        if shortcut is not None:
+            action.setShortcut(QKeySequence(shortcut))
+        if role is not None:
+            action.setMenuRole(role)
+        # 加到視窗本身：選單收起來（或 macOS 的系統選單列）時快捷鍵照樣有效
+        self.addAction(action)
+        return action
+
+    def _build_menus(self) -> None:
+        bar = self.menuBar()
+        role = QAction.MenuRole
+
+        file_menu = bar.addMenu("檔案")
+        self.preferences_action = self._action(
+            "偏好設定…", self.show_preferences, "Ctrl+,", role.PreferencesRole
+        )
+        self.quit_action = self._action(
+            "結束", self.close, QKeySequence.StandardKey.Quit, role.QuitRole
+        )
+        file_menu.addAction(self.preferences_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.quit_action)
+
+        cube_menu = bar.addMenu("方塊")
+        self.random_action = self._action("隨機打亂", self.random_scramble, "Ctrl+R")
+        self.reset_cube_action = self._action("重設為復原", self.reset_cube)
+        self.solve_action = self._action("開始求解", self.solve, "Ctrl+Return")
+        cube_menu.addAction(self.random_action)
+        cube_menu.addAction(self.reset_cube_action)
+        cube_menu.addSeparator()
+        cube_menu.addAction(self.solve_action)
+
+        self.play_menu = bar.addMenu("播放")
+        self.play_action = self._action("播放／暫停", self.toggle_play, "Space")
+        self.prev_action = self._action("上一步", self.step_back, "Left")
+        self.next_action = self._action("下一步", self.step_forward, "Right")
+        self.start_action = self._action("回到開頭", self.to_start, "Home")
+        self.end_action = self._action("跳到結尾", self.to_end, "End")
+        for action in (self.play_action, self.prev_action, self.next_action):
+            self.play_menu.addAction(action)
+        self.play_menu.addSeparator()
+        self.play_menu.addAction(self.start_action)
+        self.play_menu.addAction(self.end_action)
+
+        view_menu = bar.addMenu("檢視")
+        self.prepare_page_action = self._action(
+            "準備方塊", lambda: self.set_page(PAGE_PREPARE), "Ctrl+1"
+        )
+        self.solve_page_action = self._action("求解", lambda: self.set_page(PAGE_SOLVE), "Ctrl+2")
+        pages = QActionGroup(self)
+        for action in (self.prepare_page_action, self.solve_page_action):
+            action.setCheckable(True)
+            pages.addAction(action)
+            view_menu.addAction(action)
+        view_menu.addSeparator()
+        display_menu = QMenu("解法顯示方式", self)
+        modes = QActionGroup(self)
+        self.display_actions: dict[str, QAction] = {}
+        for mode in DISPLAY_MODES:
+            action = self._action(DISPLAY_LABELS[mode], lambda m=mode: self._select_display(m))
+            action.setCheckable(True)
+            modes.addAction(action)
+            display_menu.addAction(action)
+            self.display_actions[mode] = action
+        view_menu.addMenu(display_menu)
+        view_menu.addSeparator()
+        self.reset_view_action = self._action("重設視角", self.reset_view)
+        view_menu.addAction(self.reset_view_action)
+
+        help_menu = bar.addMenu("說明")
+        self.about_action = self._action(
+            "關於魔術方塊求解器", self.show_about, None, role.AboutRole
+        )
+        help_menu.addAction(self.about_action)
+
+    def show_preferences(self) -> None:
+        """打開偏好設定視窗（非模態）。"""
+        self.preferences.show()
+        self.preferences.raise_()
+        self.preferences.activateWindow()
+
+    def show_about(self) -> None:
+        """關於視窗。"""
+        QMessageBox.about(
+            self,
+            "關於魔術方塊求解器",
+            "魔術方塊求解器\n\n3x3 魔術方塊的最佳解、近似最佳解與分階段解法（LBL、CFOP、Roux）。",
+        )
+
+    # ── 載入選項與連接 ────────────────────────────────────────────
 
     def _load_choices(self) -> None:
         for info in api.method_infos():
@@ -313,6 +395,7 @@ class MainWindow(QMainWindow):
         display = self._settings.display
         for button in self.display_buttons.buttons():
             button.setChecked(button.property("mode") == display)
+        self.display_actions[display].setChecked(True)
         self._load_color_schemes()
 
     def _load_color_schemes(self) -> None:
@@ -341,6 +424,8 @@ class MainWindow(QMainWindow):
         self.display_buttons.buttonClicked.connect(self._on_display_changed)
         self.random_button.clicked.connect(self.random_scramble)
         self.solve_button.clicked.connect(self.solve)
+        self.next_page_button.clicked.connect(lambda: self.set_page(PAGE_SOLVE))
+        self.page_switch.currentChanged.connect(self.set_page)
         self.start_button.clicked.connect(self.to_start)
         self.prev_button.clicked.connect(self.step_back)
         self.play_button.clicked.connect(self.toggle_play)
@@ -349,6 +434,63 @@ class MainWindow(QMainWindow):
         self.speed_slider.valueChanged.connect(self._on_speed_changed)
         self.color_combo.currentIndexChanged.connect(self._on_color_scheme_changed)
         self.reset_view_button.clicked.connect(self.reset_view)
+        self.copy_button.clicked.connect(self.copy_solution)
+        self.panel.stepClicked.connect(self.jump_to_step)
+        self.scramble_edit.textChanged.connect(self._refresh_preview)
+        self.facelet_edit.textChanged.connect(self._refresh_preview)
+        self.input_tabs.currentChanged.connect(self._refresh_preview)
+        self.elapsed_timer.timeout.connect(self._update_elapsed)
+
+    # ── 頁面與視窗 ────────────────────────────────────────────────
+
+    def current_page(self) -> int:
+        """目前的頁面（`PAGE_PREPARE` 或 `PAGE_SOLVE`）。"""
+        return self.side_stack.currentIndex()
+
+    def set_page(self, page: int) -> None:
+        """切換頁面：左欄與 3D 下方一起換；3D 本身不動。"""
+        for stack in (self.side_stack, self.bottom_stack):
+            stack.setCurrentIndex(page)
+        self.page_switch.setCurrentIndex(page)
+        (self.prepare_page_action if page == PAGE_PREPARE else self.solve_page_action).setChecked(
+            True
+        )
+
+    def _restore_geometry(self) -> None:
+        rect = self._settings.window_rect
+        if rect is None:
+            self.resize(*DEFAULT_WINDOW_SIZE)
+        else:
+            self.resize(rect.size())
+            # 只在位置仍落在某個螢幕上時才移過去（外接螢幕拔掉後不會跑到看不到的地方）
+            if any(
+                s.availableGeometry().contains(rect.topLeft()) for s in QGuiApplication.screens()
+            ):
+                self.move(rect.topLeft())
+        splitter = self._settings.splitter
+        if splitter is not None:
+            self.splitter.restoreState(splitter)
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802  # Qt 的命名
+        """關閉時記住視窗大小與左右比例。"""
+        self._settings.window_rect = QRect(self.pos(), self.size())
+        self._settings.splitter = self.splitter.saveState()
+        self.preferences.close()
+        super().closeEvent(event)
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        """主題切換（palette 改變）時重新為圖示著色。"""
+        if event.type() == QEvent.Type.PaletteChange:
+            self._recolor_icons()
+        super().changeEvent(event)
+
+    def _recolor_icons(self) -> None:
+        tokens = theme.current()
+        for button in self.findChildren(QToolButton):
+            name = button.property("icon_name")
+            if name:
+                color = tokens.text_secondary if button is self.copy_button else tokens.text
+                button.setIcon(icons.icon(str(name), color))
 
     # ── 狀態 ──────────────────────────────────────────────────────
 
@@ -359,17 +501,21 @@ class MainWindow(QMainWindow):
 
     def _update_solve_enabled(self) -> None:
         busy = self._thread is not None
-        self.solve_button.setEnabled(self._tables_ready and not busy)
+        can_solve = self._tables_ready and not busy
+        self.solve_button.setEnabled(can_solve)
+        self.solve_action.setEnabled(can_solve)
         # 求解中不能換配置：結果的拿法要與畫面一致
         self.color_combo.setEnabled(not busy)
         self.random_button.setEnabled(self._tables_ready)
+        self.random_action.setEnabled(self._tables_ready)
         if not self._tables_ready:
             self._show_message("表尚未就緒，完成前無法求解。")
 
     def _show_message(self, text: str, error: bool = False) -> None:
         self.message_label.setText(text)
+        self.message_label.setVisible(bool(text))
         self.message_is_error = error
-        self.message_label.setStyleSheet("color: #c62828" if error else "")
+        theme.set_role(self.message_label, "error" if error else "caption")
 
     def _notes(self, name: str | None = None) -> mapping.Notation | None:
         """記號名稱 → 對照表；標準記號為 None。每次重新讀檔，修改 YAML 後即時生效。"""
@@ -409,18 +555,70 @@ class MainWindow(QMainWindow):
         return "ida"
 
     def input_mode(self) -> str:
-        """`scramble` 或 `facelets`（目前的輸入分頁）。"""
+        """`scramble` 或 `facelets`（目前的輸入方式）。"""
         return "scramble" if self.input_tabs.currentIndex() == 0 else "facelets"
 
     def allowed_moves(self) -> str | None:
         """限定轉法：文字優先；沒填文字時用勾選的面；全部勾選代表不限定。"""
-        text = self.allowed_edit.text().strip()
-        if text:
-            return text
-        faces = [f for f, check in self.face_checks.items() if check.isChecked()]
-        if len(faces) == len(FACES):
+        return self.solve_bar.allowed_moves()
+
+    # ── 即時預覽 ──────────────────────────────────────────────────
+
+    def _refresh_preview(self) -> None:
+        """解析目前的輸入；合法就更新預覽，不合法時在輸入欄位下方說明（保留上一個預覽）。"""
+        if self.input_mode() == "scramble":
+            model = self._parse_scramble()
+        else:
+            model = self._parse_facelets()
+        if model is None or model.facelets() == self._preview.facelets():
+            return
+        self._preview = model
+        # 起始狀態變了：已求出的解法對不上新的起點，清掉
+        if self.player is not None and self.player.start.facelets() != model.facelets():
+            self._clear_solution("輸入改變了，請重新求解。")
+        elif self.player is None:
+            self._view.set_model(model)
+
+    def _parse_scramble(self) -> CubeModel | None:
+        message = self.scramble_message
+        try:
+            tokens = mapping.expand(
+                standard.tokenize(self.scramble_edit.toPlainText()), self._notes()
+            )
+            model = CubeModel()
+            model.apply_all(tokens)
+        except CubeSolverError as e:
+            message.setText(self._format_error(e))
+            message.show()
             return None
-        return f"<{','.join(faces)}>"
+        message.hide()
+        return model
+
+    def _parse_facelets(self) -> CubeModel | None:
+        message = self.facelet_message
+        text = "".join(self.facelet_edit.toPlainText().split())
+        if not text:
+            message.hide()
+            return CubeModel()
+        if len(text) < FACELET_COUNT:
+            # 打到一半不算錯：只提示還差幾個，不用錯誤的顏色
+            message.setText(f"還差 {FACELET_COUNT - len(text)} 個字元")
+            theme.set_role(message, "muted")
+            message.show()
+            return None
+        theme.set_role(message, "error")
+        if len(text) > FACELET_COUNT:
+            message.setText(f"多了 {len(text) - FACELET_COUNT} 個字元，facelet 字串需要 54 個")
+            message.show()
+            return None
+        try:
+            cube = api.parse_state(text).cube
+        except CubeSolverError as e:
+            message.setText(self._format_error(e))
+            message.show()
+            return None
+        message.hide()
+        return CubeModel(from_cubie(cube))
 
     # ── 記號 ──────────────────────────────────────────────────────
 
@@ -440,10 +638,24 @@ class MainWindow(QMainWindow):
             self.notation_combo.blockSignals(False)
             return
         self.notation_message.hide()
+        # 先換記號再換文字：預覽用新記號解析，狀態不變，解法因此保留
         self._notation = new
         self._settings.notation = new
         if text:
             self.scramble_edit.setPlainText(converted)
+        self._render_stages()
+
+    def _select_display(self, mode: str) -> None:
+        """從「檢視」選單切換顯示方式：同步偏好設定裡的按鈕。"""
+        for button in self.display_buttons.buttons():
+            if button.property("mode") == mode:
+                button.setChecked(True)
+        self._on_display_changed()
+
+    def _on_display_changed(self) -> None:
+        mode = self.display_mode()
+        self.display_actions[mode].setChecked(True)
+        self._settings.display = mode
         self._render_stages()
 
     # ── 顏色配置與視角 ────────────────────────────────────────────
@@ -477,12 +689,12 @@ class MainWindow(QMainWindow):
         self._view.set_colors(new)
 
     def _clear_solution(self, message: str) -> None:
-        """清除解法、播放器與時間軸，畫面回到復原狀態。"""
+        """清除解法、播放器與時間軸，3D 回到目前輸入的預覽。"""
         self.solution = None
         self.player = None
         self._render_stages()
         self._build_timeline()
-        self._view.set_model(CubeModel())
+        self._view.set_model(self._preview)
         self._update_playback_enabled()
         self._show_message(message)
 
@@ -490,18 +702,22 @@ class MainWindow(QMainWindow):
         """視角回到預設方位；方塊狀態與播放位置不變。"""
         self._view.reset_camera()
 
-    def _on_display_changed(self) -> None:
-        self._settings.display = self.display_mode()
-        self._render_stages()
+    def reset_cube(self) -> None:
+        """重設為復原：清空輸入與解法，3D 為復原狀態。"""
+        self.scramble_edit.clear()
+        self.facelet_edit.clear()
+        self._preview = CubeModel()
+        self._clear_solution("")
 
     def random_scramble(self) -> None:
-        """產生隨機狀態打亂，以目前的轉動記號顯示。"""
+        """產生隨機狀態打亂，以目前的轉動記號顯示，並切到準備頁的打亂序列。"""
         try:
             scramble = api.random_scramble()
             text = mapping.translate(scramble, None, self._notes())
         except CubeSolverError as e:
             self._show_message(f"無法產生打亂：{self._format_error(e)}", error=True)
             return
+        self.set_page(PAGE_PREPARE)
         self.input_tabs.setCurrentIndex(0)
         self.scramble_edit.setPlainText(text)
         self.notation_message.hide()
@@ -509,12 +725,17 @@ class MainWindow(QMainWindow):
     # ── 求解 ──────────────────────────────────────────────────────
 
     def solve(self) -> None:
-        """在背景執行緒求解；完成後顯示解法並載入播放器。"""
+        """切到求解頁，在背景執行緒求解；完成後顯示解法並載入播放器。"""
+        self.set_page(PAGE_SOLVE)
         if self._thread is not None or not self._tables_ready:
             return
         facelets = None
         if self.input_mode() == "facelets":
             facelets = self.facelet_edit.toPlainText().strip()
+            # 換成 URFDLB 面名，播放起點才會對（輸入可以用任何 6 種字元）；
+            # 不合法時照原樣送出，由求解回報錯誤原因
+            with contextlib.suppress(CubeSolverError):
+                facelets = from_cubie(api.parse_state(facelets).cube)
         request = SolveRequest(
             state=facelets if facelets is not None else self.scramble_edit.toPlainText(),
             method=str(self.method_combo.currentData()),
@@ -533,22 +754,33 @@ class MainWindow(QMainWindow):
         self._thread = thread
         self._update_solve_enabled()
         self._show_message("求解中…")
+        self._elapsed.start()
+        self.elapsed_timer.start()
         thread.start()
+
+    def _update_elapsed(self) -> None:
+        if self._thread is None:
+            return
+        seconds = self._elapsed.elapsed() // 1000
+        self._show_message(f"求解中… {seconds} 秒" if seconds else "求解中…")
 
     def is_solving(self) -> bool:
         """是否有求解正在進行。"""
         return self._thread is not None
 
     def _on_thread_finished(self) -> None:
+        self.elapsed_timer.stop()
         if self._thread is not None:
             self._thread.deleteLater()
         self._thread = None
         self._update_solve_enabled()
 
     def _on_solved(self, solution: api.Solution) -> None:
+        self.elapsed_timer.stop()
         self.show_solution(solution, facelets=self._request.facelets if self._request else None)
 
     def _on_solve_failed(self, error: Exception) -> None:
+        self.elapsed_timer.stop()
         self._show_message(f"錯誤：{self._format_error(error)}", error=True)
 
     @staticmethod
@@ -562,52 +794,47 @@ class MainWindow(QMainWindow):
     def show_solution(self, solution: api.Solution, facelets: str | None = None) -> None:
         """顯示解法並載入播放器（求解完成時呼叫；測試也可直接呼叫）。"""
         self.solution = solution
-        note = "" if solution.complete else "（超時，只完成部分階段）"
-        self._show_message(f"完成：{solution.total_length} 步{note}", error=not solution.complete)
-        self._render_stages()
+        # 完成時總步數已用大字顯示，不再重複；只有超時才需要訊息提醒
+        if solution.complete:
+            self._show_message("")
+        else:
+            self._show_message(f"超時，只完成部分階段：{solution.total_length} 步", error=True)
         self.player = Player.from_solution(solution, facelets=facelets)
         self.player.speed = self.speed_slider.value() * SPEED_STEP
+        self._render_stages()
         self._view.set_model(self.player.model)
         self._build_timeline()
         self._update_playback_enabled()
 
-    # ── 解法列表 ──────────────────────────────────────────────────
+    # ── 解法面板 ──────────────────────────────────────────────────
+
+    def _stage_views(self) -> list[stage_text.StageView]:
+        if self.solution is None:
+            return []
+        try:
+            notes = self._notes()
+        except CubeSolverError:
+            notes = None
+        return stage_text.build(self.solution, notes, self.display_mode())
 
     def stage_texts(self) -> list[list[str]]:
         """解法列表的內容：每段一個清單，第一行是段名與步數，其後是轉法。"""
-        return [self.stage_list.item(i).text().split("\n") for i in range(self.stage_list.count())]
+        return [stage_text.text_lines(v) for v in self._stage_views()]
 
     def _render_stages(self) -> None:
         sol = self.solution
-        self.stage_list.clear()
         if sol is None:
-            self.summary_label.clear()
-            self.optimality_label.clear()
+            self.panel.show_stages([], "", "", "")
             return
         rot = f"，整顆轉動 {sol.rotations} 次" if sol.rotations else ""
         name = self._method_names.get(sol.method, sol.method)
         seconds = sol.elapsed_ms / 1000
         digits = 2 if sol.elapsed_ms < 10000 else 1
-        self.summary_label.setText(
-            f"{name}：共 {sol.total_length} 步（HTM{rot}），耗時 {seconds:.{digits}f} 秒"
+        summary = f"{name}：共 {sol.total_length} 步（HTM{rot}），耗時 {seconds:.{digits}f} 秒"
+        self.panel.show_stages(
+            self._stage_views(), str(sol.total_length), summary, self._optimality_note(sol)
         )
-        self.optimality_label.setText(self._optimality_note(sol))
-        mode = self.display_mode()
-        try:
-            notes = self._notes()
-        except CubeSolverError:
-            notes = None
-        for stage in sol.stages:
-            custom = " ".join(mapping.collapse(stage.moves_standard.split(), notes))
-            if mode == "custom":
-                lines = [custom]
-            elif mode == "standard":
-                lines = [stage.moves_standard]
-            else:
-                lines = [custom, stage.moves_standard]
-            # 兩者相同時只顯示一行
-            lines = list(dict.fromkeys(line or "（不需要轉動）" for line in lines))
-            self.stage_list.addItem("\n".join([f"{stage.name}（{stage.length} 步）", *lines]))
+        self._update_step_highlight()
 
     def _optimality_note(self, sol: api.Solution) -> str:
         """說明這個解是否保證最短；只對可證明最短的解法顯示。"""
@@ -619,22 +846,20 @@ class MainWindow(QMainWindow):
             return "Kociemba 求的是快速的短解，不保證最短。"
         return "時限內沒能證明這是最短解：回傳的是 Kociemba 找到的解（≤ 20 步），最短解可能更短。"
 
+    def copy_solution(self) -> None:
+        """把解法以文字放到剪貼簿：每段一行「段名：轉法」。"""
+        views = self._stage_views()
+        if views:
+            QGuiApplication.clipboard().setText(stage_text.copy_text(views))
+
+    def _update_step_highlight(self) -> None:
+        self.panel.set_current(self.player.index if self.player is not None else None)
+
     # ── 播放 ──────────────────────────────────────────────────────
 
     def _build_timeline(self) -> None:
-        for button in self.timeline_buttons:
-            self.timeline.removeWidget(button)
-            button.deleteLater()
-        self.timeline_buttons = []
-        if self.player is None:
-            return
-        for i, (name, tokens) in enumerate(self.player.stages):
-            button = QPushButton(name)
-            button.setCheckable(True)
-            button.setToolTip(f"{name}：{len(tokens)} 步")
-            button.clicked.connect(lambda _checked=False, i=i: self.jump_to_stage(i))
-            self.timeline.addWidget(button, max(1, len(tokens)))
-            self.timeline_buttons.append(button)
+        stages = [] if self.player is None else [(n, len(t)) for n, t in self.player.stages]
+        self.playback.build_timeline(stages, self.jump_to_stage)
 
     def _update_playback_enabled(self) -> None:
         has = self.player is not None and bool(self.player.tokens)
@@ -646,8 +871,11 @@ class MainWindow(QMainWindow):
             self.end_button,
         ):
             button.setEnabled(has)
+        for action in self.play_menu.actions():
+            action.setEnabled(has)
         playing = self.player is not None and self.player.playing
-        self.play_button.setText("⏸ 暫停" if playing else "▶ 播放")
+        self.playback.set_playing(playing)
+        self._update_step_highlight()
         if self.player is None:
             self.step_label.clear()
             return
@@ -724,6 +952,10 @@ class MainWindow(QMainWindow):
     def jump_to_stage(self, stage: int) -> None:
         """跳到某段的開頭並暫停。"""
         self._seek(lambda p: p.jump_to_stage(stage))
+
+    def jump_to_step(self, index: int) -> None:
+        """跳到第 `index` 步之前（前 `index` 步已執行）並暫停：點選解法面板的步驟時用。"""
+        self._seek(lambda p: p.seek(index))
 
     def _on_speed_changed(self, value: int) -> None:
         speed = value * SPEED_STEP

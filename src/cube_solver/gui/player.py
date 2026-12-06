@@ -47,6 +47,11 @@ class Player:
         self.playing = False
         self._speed = 1.0
 
+    @property
+    def start(self) -> CubeModel:
+        """播放起點（打亂後的狀態）的複本。"""
+        return self._start.copy()
+
     @classmethod
     def from_solution(cls, solution: _SolutionLike, facelets: str | None = None) -> "Player":
         """由 `api.solve()` 的結果建立。
@@ -96,8 +101,16 @@ class Player:
                 break
         return current
 
+    def seek(self, index: int) -> None:
+        """直接跳到第 `index` 步之前的狀態（前 `index` 步已執行）並暫停；超出範圍時夾在兩端。
+
+        從起點重新套用，不做動畫（點選解法面板的某一步時用）。
+        """
+        self.pause()
+        self._seek(index)
+
     def _seek(self, index: int) -> None:
-        """直接跳到某一步之前的狀態（從起點重新套用，不做動畫）。"""
+        """跳到某一步之前的狀態（從起點重新套用，不做動畫），不改變播放狀態。"""
         self.index = max(0, min(index, len(self.tokens)))
         self.model = self._start.copy()
         self.model.apply_all(self.tokens[: self.index])

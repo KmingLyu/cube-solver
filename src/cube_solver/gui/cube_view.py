@@ -14,10 +14,11 @@ from dataclasses import dataclass
 
 import numpy as np
 import pyqtgraph.opengl as gl
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QVector3D
+from PySide6.QtCore import QEvent, QTimer
+from PySide6.QtGui import QColor, QVector3D
 
 from cube_solver.colors.scheme import RGBA, STANDARD, ColorScheme
+from cube_solver.gui import theme
 from cube_solver.gui.cube_model import CubeModel, Vec, turn_for
 
 Rgba = tuple[float, float, float, float]
@@ -33,6 +34,12 @@ DEFAULT_CAMERA = {"distance": 9, "elevation": 28, "azimuth": -60}
 _DIRECTIONS: tuple[Vec, ...] = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 _AXES_GL = ((1, 0, 0), (0, 0, 1), (0, -1, 0))
 """模型的 x、y、z 軸在 pyqtgraph 中的方向。"""
+
+
+def background_rgb(tokens: theme.Tokens) -> tuple[int, int, int]:
+    """主題 → 3D 背景色（0～255 的 RGB）。淺色模式用淺灰、深色模式用近黑，讓方塊跟著主題。"""
+    color = QColor(tokens.view)
+    return (color.red(), color.green(), color.blue())
 
 
 @dataclass
@@ -82,7 +89,7 @@ class CubeView(gl.GLViewWidget):
     def __init__(self) -> None:
         super().__init__()
         self.reset_camera()
-        self.setBackgroundColor((38, 38, 42))
+        self.setBackgroundColor(background_rgb(theme.current()))
         self.setMinimumSize(360, 360)
         self._vertices, self._faces = _cube_mesh()
         self._items: dict[Vec, gl.GLMeshItem] = {}
@@ -126,6 +133,12 @@ class CubeView(gl.GLViewWidget):
             )
             item.resetTransform()
             item.translate(*to_gl(pos))
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802  # Qt 的命名
+        """App 的 palette 換了（主題切換）就跟著換背景色。"""
+        if event.type() == QEvent.Type.PaletteChange:
+            self.setBackgroundColor(background_rgb(theme.current()))
+        super().changeEvent(event)
 
     def set_colors(self, scheme: ColorScheme) -> None:
         """換顏色配置並用目前的狀態重畫（方塊狀態不變）。"""

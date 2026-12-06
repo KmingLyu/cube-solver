@@ -5,6 +5,7 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout
 
+from cube_solver.gui import theme
 from cube_solver.gui.solve_worker import FunctionThread
 
 
@@ -32,10 +33,12 @@ class StartupDialog(QDialog):
         self.title_label = QLabel(title)
         self.detail_label = QLabel()
         self.detail_label.setWordWrap(True)
-        self.detail_label.setStyleSheet("color: gray")
+        self.detail_label.setProperty("role", "caption")
         bar = QProgressBar()
         bar.setRange(0, 0)  # 不確定總量：顯示來回跑的進度條
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(theme.SPACE_LG, theme.SPACE_LG, theme.SPACE_LG, theme.SPACE_LG)
+        layout.setSpacing(theme.SPACE_SM)
         layout.addWidget(self.title_label)
         layout.addWidget(bar)
         layout.addWidget(self.detail_label)

@@ -3,18 +3,35 @@
 求解與錯誤相關的驗收原本在 test_server.py（`/solve`），HTTP API 移除後改在這裡測介面。
 """
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractButton, QWidget
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QKeySequence, QTextCursor
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
+    QComboBox,
+    QFrame,
+    QGroupBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QWidget,
+)
 from pytestqt.qtbot import QtBot
 
 from cube_solver import api
 from cube_solver.colors import scheme
+from cube_solver.gui import main_window, theme
 from cube_solver.gui.cube_model import CubeModel
-from cube_solver.gui.main_window import MainWindow
+from cube_solver.gui.main_window import (
+    DEFAULT_WINDOW_SIZE,
+    PAGE_PREPARE,
+    PAGE_SOLVE,
+    MainWindow,
+)
 from cube_solver.gui.settings import UiSettings
 from cube_solver.notation import mapping
 
@@ -688,3 +705,532 @@ def test_multi_stage_method_uses_ida(
     monkeypatch.setattr(api, "solve", spy)
     _solve(qtbot, window, "R U F' D2 L B'", "cfop")
     assert calls and calls[-1]["strategy"] == "ida"
+
+
+# ══ ui-redesign：兩頁、選單、偏好設定、即時預覽、解法面板 ══════════════════
+
+
+def _show(qtbot: QtBot, window: MainWindow) -> None:
+    """快捷鍵只在作用中的視窗有效：顯示並啟用視窗。"""
+    window.show()
+    qtbot.waitExposed(window)
+    window.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.activeWindow() is window)
+
+
+def _menu_titles(window: MainWindow) -> list[str]:
+    return [a.text() for a in window.menuBar().actions()]
+
+
+# ── 偏好設定視窗與設定保存（3.x） ──────────────────────────────────
+
+
+def test_preferences_from_menu(make_window: Callable[..., MainWindow]) -> None:
+    """從選單開啟偏好設定，含顏色配置、轉動記號、解法顯示方式。"""
+    window = make_window()
+    assert window.preferences.isHidden()
+    window.preferences_action.trigger()
+    assert window.preferences.isVisible()
+    prefs = window.preferences
+    assert prefs.isAncestorOf(window.color_combo)
+    assert prefs.isAncestorOf(window.notation_combo)
+    assert all(prefs.isAncestorOf(b) for b in window.display_buttons.buttons())
+    window.preferences.close()
+
+
+def test_preferences_apply_immediately(make_window: Callable[..., MainWindow]) -> None:
+    """偏好設定沒有確定按鈕，切換顏色配置立即重新上色。"""
+    window = make_window()
+    labels = [b.text() for b in window.preferences.findChildren(QAbstractButton)]
+    assert not any(t in ("確定", "取消", "OK", "Cancel") for t in labels)
+    _select(window.color_combo, "white-bottom")
+    assert window.view.color_schemes[-1] == "white-bottom"
+
+
+def test_window_size_restored(make_window: Callable[..., MainWindow]) -> None:
+    """把視窗調成 1000×700 後關閉，再開啟仍為 1000×700；沒有保存值時為預設大小。"""
+    window = make_window()
+    assert (window.width(), window.height()) == DEFAULT_WINDOW_SIZE
+    window.resize(1000, 700)
+    window.close()
+    again = make_window()
+    assert (again.width(), again.height()) == (1000, 700)
+
+
+# ── 兩頁與固定的 3D（4.x） ────────────────────────────────────────
+
+
+def test_starts_on_prepare_page(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    assert window.current_page() == PAGE_PREPARE
+    assert window.page_switch.currentIndex() == PAGE_PREPARE
+
+
+def test_next_button_does_not_solve(make_window: Callable[..., MainWindow]) -> None:
+    """「下一步：求解」切到求解頁，但不開始求解。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R U")
+    window.next_page_button.click()
+    assert window.current_page() == PAGE_SOLVE
+    assert not window.is_solving()
+    assert window.solution is None
+
+
+def test_view_stays_when_switching_pages(solved_window: MainWindow) -> None:
+    """切頁前後 3D view 是同一個元件、parent 不變，方塊狀態與播放位置不變。"""
+    window = solved_window
+    window.next_button.click()
+    window.next_button.click()
+    assert window.player is not None
+    view, parent = window.view, window.view.parent()
+    state, index = view.model.facelets(), window.player.index
+    window.set_page(PAGE_PREPARE)
+    window.set_page(PAGE_SOLVE)
+    assert window.view is view and view.parent() is parent
+    assert view.model.facelets() == state
+    assert window.player.index == index
+
+
+def test_input_switch_synced(make_window: Callable[..., MainWindow]) -> None:
+    """輸入分頁與分段按鈕雙向同步。"""
+    window = make_window()
+    window.input_tabs.setCurrentIndex(1)
+    assert window.input_switch.currentIndex() == 1
+    window.input_switch.buttons[0].click()
+    assert window.input_mode() == "scramble"
+
+
+def test_restrict_button_text(make_window: Callable[..., MainWindow]) -> None:
+    """限定轉法按鈕顯示目前的限定。"""
+    window = make_window()
+    assert "不限定" in window.restrict_button.text()
+    for face, check in window.face_checks.items():
+        check.setChecked(face in "RU")
+    assert "<U,R>" in window.restrict_button.text()
+    window.allowed_edit.setText("R U2 F")
+    assert "R U2 F" in window.restrict_button.text()
+
+
+def test_random_scramble_from_solve_page(make_window: Callable[..., MainWindow]) -> None:
+    """在求解頁從選單隨機打亂：切到準備頁的打亂序列，欄位填入新打亂。"""
+    window = make_window()
+    window.input_tabs.setCurrentIndex(1)
+    window.set_page(PAGE_SOLVE)
+    window.random_action.trigger()
+    assert window.current_page() == PAGE_PREPARE
+    assert window.input_mode() == "scramble"
+    assert window.scramble_edit.toPlainText().strip()
+
+
+# ── 選單與快捷鍵（5.x） ──────────────────────────────────────────
+
+
+def test_menu_bar(make_window: Callable[..., MainWindow]) -> None:
+    """選單列依序為檔案、方塊、播放、檢視、說明，各含規格列出的項目。"""
+    window = make_window()
+    assert _menu_titles(window) == ["檔案", "方塊", "播放", "檢視", "說明"]
+    menus = {a.text(): [x.text() for x in a.menu().actions() if not x.isSeparator()]
+             for a in window.menuBar().actions()}  # fmt: skip
+    assert menus["檔案"] == ["偏好設定…", "結束"]
+    assert menus["方塊"] == ["隨機打亂", "重設為復原", "開始求解"]
+    assert menus["播放"] == ["播放／暫停", "上一步", "下一步", "回到開頭", "跳到結尾"]
+    assert menus["檢視"][:2] == ["準備方塊", "求解"]
+    assert "解法顯示方式" in menus["檢視"] and "重設視角" in menus["檢視"]
+    assert menus["說明"] == ["關於魔術方塊求解器"]
+
+
+def test_shortcuts(make_window: Callable[..., MainWindow]) -> None:
+    """各選單項目的快捷鍵。"""
+    window = make_window()
+    expected = {
+        window.preferences_action: "Ctrl+,",
+        window.random_action: "Ctrl+R",
+        window.solve_action: "Ctrl+Return",
+        window.prepare_page_action: "Ctrl+1",
+        window.solve_page_action: "Ctrl+2",
+        window.play_action: "Space",
+        window.prev_action: "Left",
+        window.next_action: "Right",
+        window.start_action: "Home",
+        window.end_action: "End",
+    }
+    for action, keys in expected.items():
+        assert action.shortcut() == QKeySequence(keys), action.text()
+
+
+def test_play_menu_disabled_without_solution(solved_window: MainWindow) -> None:
+    window = solved_window
+    assert window.play_action.isEnabled()
+    window.reset_cube_action.trigger()
+    assert not any(a.isEnabled() for a in window.play_menu.actions())
+
+
+def test_reset_cube(solved_window: MainWindow) -> None:
+    """重設為復原：打亂清空、3D 為復原狀態、解法清除。"""
+    window = solved_window
+    window.reset_cube_action.trigger()
+    assert window.scramble_edit.toPlainText() == ""
+    assert window.view.model.is_solved()
+    assert window.solution is None
+    assert window.stage_texts() == []
+
+
+def test_reset_view_from_menu(solved_window: MainWindow) -> None:
+    window = solved_window
+    window.next_button.click()
+    assert window.player is not None
+    index, state = window.player.index, window.view.model.facelets()
+    window.reset_view_action.trigger()
+    assert window.view.camera_resets == 1
+    assert window.player.index == index
+    assert window.view.model.facelets() == state
+
+
+def test_display_mode_from_view_menu(solved_window: MainWindow) -> None:
+    """檢視選單切換顯示方式，偏好設定也同步選取。"""
+    window = solved_window
+    window.display_actions["standard"].trigger()
+    assert window.display_mode() == "standard"
+    checked = window.display_buttons.checkedButton()
+    assert checked is not None and checked.property("mode") == "standard"
+    window.display_buttons.buttons()[0].click()  # 自訂代號
+    assert window.display_actions["custom"].isChecked()
+
+
+def test_solve_shortcut_from_prepare_page(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """在準備頁、焦點在打亂欄位時按 Ctrl+Return：切到求解頁並開始求解。"""
+    window = make_window()
+    _show(qtbot, window)
+    window.scramble_edit.setPlainText("R U")
+    _select(window.method_combo, "optimal")
+    window.scramble_edit.setFocus()
+    qtbot.keyClick(window.scramble_edit, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+    assert window.current_page() == PAGE_SOLVE
+    qtbot.waitUntil(lambda: window.solution is not None, timeout=SOLVE_TIMEOUT_MS)
+    assert window.scramble_edit.toPlainText() == "R U"
+
+
+def test_text_field_keeps_playback_keys(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """焦點在打亂欄位時，空白鍵與 → 交給文字欄位，不觸發播放。"""
+    window = make_window()
+    _solve(qtbot, window, "R U F' D2 L B'", "cfop")
+    _show(qtbot, window)
+    window.set_page(PAGE_PREPARE)
+    window.scramble_edit.setFocus()
+    window.scramble_edit.moveCursor(QTextCursor.MoveOperation.Start)
+    qtbot.keyClick(window.scramble_edit, Qt.Key.Key_Right)
+    qtbot.keyClick(window.scramble_edit, Qt.Key.Key_Space)
+    assert window.player is not None
+    assert window.player.index == 0
+    assert window.scramble_edit.textCursor().position() == 2
+
+
+def test_playback_keys_without_text_focus(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """焦點不在文字欄位時，→ 前進一步、End 跳到結尾。"""
+    window = make_window()
+    _solve(qtbot, window, "R U F' D2 L B'", "cfop")
+    _show(qtbot, window)
+    window.set_page(PAGE_SOLVE)
+    window.view.setFocus()
+    qtbot.keyClick(window.view, Qt.Key.Key_Right)
+    assert window.player is not None
+    assert window.player.index == 1
+    qtbot.keyClick(window.view, Qt.Key.Key_End)
+    assert window.player.at_end
+
+
+# ── 即時預覽與清除過期的解法（6.x） ──────────────────────────────
+
+
+def test_scramble_live_preview(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("R U")
+    expected = CubeModel()
+    expected.apply_all(["R", "U"])
+    assert window.view.model.facelets() == expected.facelets()
+    assert window.solution is None
+
+
+def test_scramble_preview_error_names_token(make_window: Callable[..., MainWindow]) -> None:
+    """`R Q`：輸入欄位下方指出 `Q`，3D 維持最後一個合法的預覽（`R`）。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R")
+    window.scramble_edit.setPlainText("R Q")
+    assert not window.scramble_message.isHidden()
+    assert "Q" in window.scramble_message.text()
+    expected = CubeModel()
+    expected.apply("R")
+    assert window.view.model.facelets() == expected.facelets()
+
+
+def test_facelet_live_preview(make_window: Callable[..., MainWindow]) -> None:
+    """合法 facelet 立即預覽；未滿 54 字只提示還差幾個字元。"""
+    window = make_window()
+    model = CubeModel()
+    model.apply_all(["F", "R"])
+    window.input_tabs.setCurrentIndex(1)
+    window.facelet_edit.setPlainText(model.facelets()[:50])
+    assert "還差 4 個字元" in window.facelet_message.text()
+    window.facelet_edit.setPlainText(model.facelets())
+    assert window.view.model.facelets() == model.facelets()
+    assert window.facelet_message.isHidden()
+
+
+def test_edit_scramble_clears_solution(solved_window: MainWindow) -> None:
+    """求解後打亂再加一步：解法清空，3D 顯示新打亂的狀態。"""
+    window = solved_window
+    window.scramble_edit.setPlainText("R U F' D2 L B' U")
+    assert window.solution is None
+    assert window.player is None
+    expected = CubeModel()
+    expected.apply_all(["R", "U", "F'", "D2", "L", "B'", "U"])
+    assert window.view.model.facelets() == expected.facelets()
+
+
+def test_notation_switch_keeps_solution(solved_window: MainWindow, chinese_notation: str) -> None:
+    """切換記號只改文字、狀態不變：解法與播放位置保留。"""
+    window = solved_window
+    window.next_button.click()
+    sol = window.solution
+    _select(window.notation_combo, chinese_notation)
+    assert window.solution is sol
+    assert window.player is not None and window.player.index == 1
+
+
+# ── 解法面板與求解秒數（7.x） ────────────────────────────────────
+
+
+@pytest.fixture
+def themed(qapp: QApplication) -> Iterator[None]:
+    """套用淺色主題（字級來自主題的 QSS）；測完還原，避免影響其他測試。"""
+    palette, sheet = qapp.palette(), qapp.styleSheet()
+    theme.apply(qapp, Qt.ColorScheme.Light)
+    yield
+    qapp.setStyleSheet(sheet)
+    qapp.setPalette(palette)
+    theme.reset_current()
+
+
+@pytest.mark.usefixtures("themed")
+def test_total_label(solved_window: MainWindow) -> None:
+    """總步數欄顯示 N，字級大於摘要文字。"""
+    window = solved_window
+    assert window.solution is not None
+    assert window.total_label.text() == str(window.solution.total_length)
+    window.total_label.ensurePolished()
+    window.summary_label.ensurePolished()
+    assert window.total_label.font().pixelSize() > window.summary_label.font().pixelSize()
+
+
+def test_click_step_jumps(solved_window: MainWindow) -> None:
+    """點第 5 步：前 4 步已執行、第 5 步被標示、暫停。"""
+    window = solved_window
+    player = window.player
+    assert player is not None
+    buttons = window.step_buttons()
+    buttons[4].click()
+    assert player.index == 4
+    assert not player.playing
+    expected = player.model.facelets()
+    assert window.view.model.facelets() == expected
+    assert [b.isChecked() for b in buttons].index(True) == 4
+    assert sum(b.isChecked() for b in buttons) == 1
+
+
+def test_highlight_follows_playback(solved_window: MainWindow) -> None:
+    window = solved_window
+    window.next_button.click()
+    window.next_button.click()
+    buttons = window.step_buttons()
+    assert [b.isChecked() for b in buttons].index(True) == 2
+    window.end_button.click()
+    assert not any(b.isChecked() for b in window.step_buttons())
+
+
+def test_custom_step_covers_span(
+    qtbot: QtBot, make_window: Callable[..., MainWindow], chinese_notation: str
+) -> None:
+    """自訂代號 `右上`（= R U）：點選跳到它的第一步；播放位置在範圍內時標示它。"""
+    window = make_window()
+    _select(window.notation_combo, chinese_notation)
+    {b.property("mode"): b for b in window.display_buttons.buttons()}["custom"].click()
+    _solve(qtbot, window, "U' R'", "optimal", strategy="kociemba")  # 解為 R U → 右上
+    buttons = window.step_buttons()
+    assert [b.text() for b in buttons] == ["右上"]
+    window.next_button.click()
+    assert buttons[0].isChecked()  # index 1 仍在 右上 的範圍內
+    buttons[0].click()
+    assert window.player is not None and window.player.index == 0
+
+
+def test_copy_solution(solved_window: MainWindow) -> None:
+    window = solved_window
+    {b.property("mode"): b for b in window.display_buttons.buttons()}["standard"].click()
+    window.copy_button.click()
+    lines = QApplication.clipboard().text().splitlines()
+    assert [line.split("：")[0] for line in lines] == ["Cross", "F2L", "OLL", "PLL"]
+    assert window.solution is not None
+    assert lines[1] == f"F2L：{window.solution.stages[1].moves_standard}"
+
+
+def test_elapsed_seconds_while_solving(
+    qtbot: QtBot, make_window: Callable[..., MainWindow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """求解超過 1 秒時訊息含已經過的秒數；完成後計時停止。"""
+    import time
+
+    from cube_solver.gui import main_window
+
+    def slow(self):  # noqa: ANN001, ANN202
+        # 不呼叫真的求解：第一次求解會編譯 numba 並佔住 GIL，主執行緒的計時器就沒機會觸發
+        time.sleep(1.5)
+        return api.Solution(
+            method="optimal",
+            stages=[api.StageResult("整體最佳", "U' R'", "U' R'", 2)],
+            total_length=2,
+            optimal=True,
+            scramble_standard="R U",
+        )
+
+    monkeypatch.setattr(main_window.SolveRequest, "run", slow)
+    window = make_window()
+    window.scramble_edit.setPlainText("R U")
+    _select(window.method_combo, "optimal")
+    window.solve()
+    # 用 qtbot.wait 輪詢：計時器要靠事件迴圈觸發（waitUntil 在這裡等不到它）
+    seen: list[str] = []
+    for _ in range(50):
+        qtbot.wait(100)
+        seen.append(window.message_label.text())
+        if "求解中… 1 秒" in seen[-1]:
+            break
+    assert "求解中… 1 秒" in seen, seen
+    qtbot.waitUntil(lambda: not window.is_solving(), timeout=SOLVE_TIMEOUT_MS)
+    assert not window.elapsed_timer.isActive()
+    assert "求解中" not in window.message_label.text()
+    assert window.solution is not None
+
+
+# ── 視覺一致性（8.1） ────────────────────────────────────────────
+
+
+def test_no_frames_or_separator_lines(make_window: Callable[..., MainWindow]) -> None:
+    """主視窗與偏好設定視窗沒有群組外框，也沒有水平或垂直分隔線。"""
+    window = make_window()
+    for root in (window, window.preferences):
+        assert root.findChildren(QGroupBox) == []
+        lines = [
+            f
+            for f in root.findChildren(QFrame)
+            if f.frameShape() in (QFrame.Shape.HLine, QFrame.Shape.VLine)
+        ]
+        assert lines == []
+
+
+def test_one_primary_button_per_page(make_window: Callable[..., MainWindow]) -> None:
+    """準備頁只有「下一步：求解」、求解頁只有「開始求解」是主要按鈕。"""
+    window = make_window()
+
+    def primaries(page: int) -> list[str]:
+        return [
+            b.text()
+            for w in window.page_widgets(page)
+            for b in [w, *w.findChildren(QAbstractButton)]
+            if isinstance(b, QAbstractButton) and b.property("role") == "primary"
+        ]
+
+    assert primaries(PAGE_PREPARE) == ["下一步：求解"]
+    assert primaries(PAGE_SOLVE) == ["開始求解"]
+    shared = [b for b in window.findChildren(QAbstractButton) if b.property("role") == "primary"]
+    assert len(shared) == 2  # 頁面以外（頂部列、3D 區、偏好設定）沒有主要按鈕
+
+
+def test_styles_only_from_theme() -> None:
+    """介面模組除 theme.py 外不寫顏色字面值或 QSS 顏色：樣式只來自主題定義。"""
+    gui_dir = Path(main_window.__file__).parent
+    offenders = []
+    for path in gui_dir.glob("*.py"):
+        if path.name == "theme.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        # 色碼、字串裡的 QSS 顏色屬性、直接設定樣式表
+        for pattern in (r"#[0-9a-fA-F]{6}\b", r"[\"'][^\"'\n]*\bcolor\s*:", r"setStyleSheet\("):
+            offenders += [f"{path.name}: {m}" for m in re.findall(pattern, text)]
+    assert offenders == []
+
+
+# ── 版面層級（9.1：頂部只有導覽，頁面操作依順序放在左欄） ──────────
+
+
+def _top(window: MainWindow, widget: QWidget) -> int:
+    """元件在主視窗中的上緣位置。"""
+    return widget.mapTo(window, QPoint(0, 0)).y()
+
+
+def test_top_bar_only_navigation(make_window: Callable[..., MainWindow]) -> None:
+    """頂部列只有步驟導覽，沒有輸入方式、求解設定或其他按鈕。"""
+    window = make_window()
+    buttons = window.top_bar.findChildren(QAbstractButton)
+    assert buttons == window.page_switch.buttons
+    for kind in (QComboBox, QLineEdit, QPlainTextEdit):
+        assert window.top_bar.findChildren(kind) == []
+
+
+def test_navigation_style_differs_from_options(make_window: Callable[..., MainWindow]) -> None:
+    """導覽是 steptab、頁面選項是 segment；導覽標示 1、2 的順序。"""
+    window = make_window()
+    nav = window.page_switch.buttons
+    assert {b.property("role") for b in nav} == {"steptab"}
+    assert {b.property("role") for b in window.input_switch.buttons} == {"segment"}
+    assert [b.property("step") for b in nav] == [1, 2]
+    assert not nav[0].icon().isNull()
+
+
+def test_prepare_page_order(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """準備頁左欄由上到下：輸入方式 → 打亂欄位 → 下一步：求解。"""
+    window = make_window()
+    _show(qtbot, window)
+    side = window.side_stack.widget(PAGE_PREPARE)
+    widgets = [window.input_switch, window.scramble_edit, window.next_page_button]
+    assert all(side.isAncestorOf(w) for w in widgets)
+    tops = [_top(window, w) for w in widgets]
+    assert tops == sorted(tops) and len(set(tops)) == 3
+
+
+def test_solve_page_order(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """求解頁左欄由上到下：解法 → 策略 → 限定轉法 → 開始求解 → 結果。"""
+    window = make_window()
+    _show(qtbot, window)
+    window.set_page(PAGE_SOLVE)
+    qtbot.wait(10)
+    side = window.side_stack.widget(PAGE_SOLVE)
+    widgets = [
+        window.method_combo,
+        window.strategy_combo,
+        window.restrict_button,
+        window.solve_button,
+        window.message_label.parentWidget(),
+    ]
+    assert all(side.isAncestorOf(w) for w in widgets)
+    tops = [_top(window, w) for w in widgets[:4]]
+    assert tops == sorted(tops) and len(set(tops)) == 4
+    assert _top(window, window.panel) > tops[-1]
+
+
+def test_restrict_field_opens_panel(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """限定轉法的外觀是下拉選單，點了打開含六個面勾選的設定面板（不是選項清單）。"""
+    window = make_window()
+    _show(qtbot, window)
+    window.set_page(PAGE_SOLVE)
+    assert isinstance(window.restrict_button, QComboBox)
+    window.restrict_button.showPopup()
+    menu = window.restrict_button._menu
+    qtbot.waitUntil(menu.isVisible)
+    assert all(menu.isAncestorOf(c) for c in window.face_checks.values())
+    menu.close()

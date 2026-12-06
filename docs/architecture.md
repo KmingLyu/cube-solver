@@ -57,7 +57,8 @@
 ```text
 ┌──────────────────────────────────────────────────────────────┐
 │ gui/（PySide6 ＋ pyqtgraph）                                  │
-│ main_window · cube_view（3D）· player · cube_model · startup  │
+│ main_window · 各頁 widget · preferences · theme · cube_view   │
+│ player · stage_text · cube_model · startup                    │
 │ 求解在背景執行緒（QThread）；numba nogil 期間視窗照常回應     │
 └──────────────────────────────┬───────────────────────────────┘
                                │ solve(state, method, notation, allowed_moves, ...)
@@ -101,7 +102,9 @@ cube-solver/
 │   ├── methods/presets/      # lbl.yaml、cfop.yaml、roux.yaml、optimal.yaml
 │   ├── colors/               # 顏色配置（拿法）：scheme.py、presets/*.yaml
 │   ├── api.py                # solve()、random_scramble()
-│   └── gui/                  # 主視窗、3D view、播放邏輯、顯示模型、啟動進度、設定
+│   └── gui/                  # 主視窗（選單、兩頁）、各頁 widget（prepare_page、solve_bar、
+│                             # solution_panel、playback_bar）、偏好設定、主題（theme）、圖示、
+│                             # 3D view、播放邏輯、解法文字、顯示模型、啟動進度、設定
 ├── data/                     # 開發時可用 DATA_DIR=./data 存表（gitignore）
 └── tests/
 ```
@@ -129,6 +132,7 @@ M1～M8 已在導入 OpenSpec 前完成，各自的驗收條件已轉成 `opensp
 | `custom-colors-and-reset-view` | 自訂顏色配置（拿法，自訂時不套用解法的 hold）、重設視角按鈕 |
 | `app-icon` | App 圖示 |
 | `sticker-mask-targets` | 解法目標改用貼紙遮罩（唯一寫法）、各段不累積、指定狀態（花樣）、Kociemba 只用於單一狀態 |
+| `ui-redesign` | 介面改版：選單列與快捷鍵、偏好設定視窗、「準備方塊／求解」兩頁、即時預覽、可點選的步驟、主題（跟隨系統淺／深色）、不用框線分組 |
 
 ## 4. 待確認事項
 
@@ -143,6 +147,11 @@ CFOP 的 F2L 整段搜尋實測最慢約 29 秒，60 秒留一倍餘裕。最佳
   - 加入 additive / 對稱 PDB 等更強的 heuristic
 - [ ] 優化後重新量測 100 個隨機狀態的最慢耗時，把預設時限調回較小的值
 - [ ] 貼紙遮罩沒有列舉順序，F2L 的表分組與改版前不同，F2L 約慢 1.37 倍（20 個狀態總和 45.5 → 62.6 秒）；可與上面「角塊 + 對應邊塊配對分組」一起處理
+
+**之後可做的介面功能（2026-12-06，ui-redesign 時提出）**：
+
+- [ ] **求解中取消**：目前背景求解無法中斷；要做必須讓搜尋迴圈定期檢查取消旗標（牽動 `search/`），介面再加「取消」按鈕
+- [ ] **facelet 編輯器**：用滑鼠點選上色的展開圖取代 facelet 字串欄，加上「編輯 → 複製／貼上 facelet」（下一個 change `facelet-editor`）
 
 **待決定（2026-11-22，sticker-mask-targets 實作時提出）**：
 

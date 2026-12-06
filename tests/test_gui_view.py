@@ -1,11 +1,14 @@
 """desktop-ui：3D view 的配色與重設視角（offscreen；不實際繪圖，只檢查設定值）。"""
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
 from cube_solver.colors import scheme
+from cube_solver.gui import theme
 from cube_solver.gui.cube_model import CubeModel
-from cube_solver.gui.cube_view import _DIRECTIONS, DEFAULT_CAMERA, CubeView
+from cube_solver.gui.cube_view import _DIRECTIONS, DEFAULT_CAMERA, CubeView, background_rgb
 
 
 @pytest.fixture
@@ -62,3 +65,27 @@ def test_reset_camera(view: CubeView) -> None:
     center = view.opts["center"]
     assert (center.x(), center.y(), center.z()) == (0, 0, 0)
     assert _sticker(view, (1, 1, 1), (0, 0, 1)) == before
+
+
+# ── 背景跟著主題（ui-redesign） ────────────────────────────────────
+
+
+def test_background_rgb() -> None:
+    """淺色主題用淺灰背景、深色主題用近黑背景。"""
+    light = background_rgb(theme.LIGHT)
+    dark = background_rgb(theme.DARK)
+    assert min(light) > 200
+    assert max(dark) < 40
+
+
+def test_background_follows_theme(view: CubeView, qapp: QApplication) -> None:
+    """套用深色主題後，3D 背景換成深色主題的背景色。"""
+    palette, sheet = qapp.palette(), qapp.styleSheet()
+    try:
+        theme.apply(qapp, Qt.ColorScheme.Dark)
+        expected = tuple(c / 255 for c in background_rgb(theme.DARK))
+        assert view.opts["bgcolor"][:3] == pytest.approx(expected)
+    finally:
+        qapp.setStyleSheet(sheet)
+        qapp.setPalette(palette)
+        theme.reset_current()

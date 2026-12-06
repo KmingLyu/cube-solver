@@ -132,3 +132,27 @@ def test_play_and_pause() -> None:
     assert player.playing
     player.pause()
     assert not player.playing
+
+
+# ── 跳到任一步（ui-redesign：點選解法面板的步驟） ──────────────────
+
+
+def test_seek_to_step(cfop_player: Player) -> None:
+    """seek(4)：前 4 步已執行、暫停。"""
+    cfop_player.to_start()
+    expected = cfop_player.model.copy()
+    expected.apply_all(cfop_player.tokens[:4])
+    cfop_player.play()
+    cfop_player.seek(4)
+    assert cfop_player.index == 4
+    assert cfop_player.model.facelets() == expected.facelets()
+    assert not cfop_player.playing
+
+
+def test_seek_clamps(cfop_player: Player) -> None:
+    """超出範圍時夾在開頭與結尾之間。"""
+    cfop_player.seek(-3)
+    assert cfop_player.index == 0
+    cfop_player.seek(10_000)
+    assert cfop_player.at_end
+    assert cfop_player.model.is_solved()

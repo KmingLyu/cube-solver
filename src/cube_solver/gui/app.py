@@ -4,10 +4,11 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cube_solver import api, paths
+from cube_solver.gui import theme
 from cube_solver.gui.cube_view import CubeView
 from cube_solver.gui.main_window import MainWindow
 from cube_solver.gui.settings import UiSettings
@@ -38,6 +39,11 @@ def run() -> int:
     app.setApplicationName(paths.APP_NAME)
     # 開發時（uv run）Dock 與視窗也顯示 App 圖示；子視窗會沿用這個圖示
     app.setWindowIcon(app_icon())
+    # Fusion 能完整套用 QSS，Mac 與 Windows 外觀一致；原生 style 會忽略大部分自訂樣式
+    app.setStyle("Fusion")
+    theme.apply(app)
+    # 系統切換淺色／深色時立即跟著換
+    QGuiApplication.styleHints().colorSchemeChanged.connect(lambda scheme: theme.apply(app, scheme))
     windows: list[MainWindow] = []  # 保留參照，避免視窗被回收
 
     def ready() -> None:
