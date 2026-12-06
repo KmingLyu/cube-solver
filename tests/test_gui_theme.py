@@ -1,5 +1,6 @@
 """desktop-ui：主題（外觀跟隨系統、文字對比度、樣式只來自主題定義）。"""
 
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -58,3 +59,16 @@ def test_stylesheet_roles() -> None:
         assert f'[role="{role}"]' in sheet
     assert theme.LIGHT.accent in sheet
     assert theme.stylesheet(theme.DARK) != sheet
+
+
+@pytest.mark.parametrize("tokens", [theme.LIGHT, theme.DARK], ids=["light", "dark"])
+def test_scrollbar_style(tokens: theme.Tokens) -> None:
+    """細圓角捲軸：垂直與水平都有樣式，沒有箭頭按鈕，滑塊顏色來自主題。"""
+    sheet = theme.stylesheet(tokens)
+    assert "QScrollBar:vertical" in sheet
+    assert "QScrollBar:horizontal" in sheet
+    rule = re.search(r"QScrollBar::add-line[^{]*\{([^}]*)\}", sheet)
+    assert rule is not None
+    assert "width: 0" in rule.group(1) and "height: 0" in rule.group(1)
+    handle = re.search(r"QScrollBar::handle:vertical \{([^}]*)\}", sheet)
+    assert handle is not None and tokens.control_hover in handle.group(1)

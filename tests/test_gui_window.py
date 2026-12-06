@@ -27,12 +27,14 @@ from cube_solver.colors import scheme
 from cube_solver.gui import main_window, theme
 from cube_solver.gui.cube_model import CubeModel
 from cube_solver.gui.main_window import (
+    DEFAULT_LEFT_WIDTH,
     DEFAULT_WINDOW_SIZE,
     PAGE_PREPARE,
     PAGE_SOLVE,
     MainWindow,
 )
 from cube_solver.gui.settings import UiSettings
+from cube_solver.gui.widgets import PaneSplitter
 from cube_solver.notation import mapping
 
 SOLVE_TIMEOUT_MS = 60_000
@@ -1234,3 +1236,156 @@ def test_restrict_field_opens_panel(qtbot: QtBot, make_window: Callable[..., Mai
     qtbot.waitUntil(menu.isVisible)
     assert all(menu.isAncestorOf(c) for c in window.face_checks.values())
     menu.close()
+
+
+# ══ resizable-panes：調整與收起左欄、摺疊求解設定 ══════════════════════
+
+
+def _left(window: MainWindow) -> int:
+    return window.splitter.sizes()[0]
+
+
+def test_splitter_is_pane_splitter(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    assert isinstance(window.splitter, PaneSplitter)
+
+
+def test_drag_divider_with_mouse(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """用滑鼠把分隔線往右拖 100px：左欄變寬約 100px，3D 變窄。"""
+    window = make_window()
+    _show(qtbot, window)
+    left, right = window.splitter.sizes()
+    handle = window.splitter.handle(1)
+    start = handle.rect().center()
+    qtbot.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(handle, start + QPoint(100, 0))
+    qtbot.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=start + QPoint(100, 0))
+    new_left, new_right = window.splitter.sizes()
+    assert abs(new_left - (left + 100)) <= 8
+    assert new_right < right
+
+
+def test_double_click_divider_resets(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    _show(qtbot, window)
+    window.splitter.drag_handle(600)
+    assert abs(_left(window) - 600) <= 8
+    qtbot.mouseDClick(window.splitter.handle(1), Qt.MouseButton.LeftButton)
+    assert _left(window) == DEFAULT_LEFT_WIDTH
+
+
+def test_left_width_restored(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    _show(qtbot, window)
+    window.splitter.drag_handle(560)
+    width = _left(window)
+    window.close()
+    again = make_window()
+    _show(qtbot, again)
+    assert _left(again) == width
+
+
+def test_toggle_left_panel_action(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """「檢視 → 顯示左欄」：可勾選、預設勾選、Ctrl+\\；收起後 3D 佔滿，再顯示回到原寬度。"""
+    window = make_window()
+    _show(qtbot, window)
+    action = window.toggle_left_action
+    view_items = [a.text() for a in window.menuBar().actions()[3].menu().actions()]
+    assert "顯示左欄" in view_items
+    assert action.isCheckable() and action.isChecked()
+    assert action.shortcut() == QKeySequence("Ctrl+\\")
+    window.splitter.drag_handle(520)
+    width = _left(window)
+    action.trigger()
+    assert _left(window) == 0
+    assert not action.isChecked()
+    action.trigger()
+    assert _left(window) == width
+    assert action.isChecked()
+
+
+def test_drag_to_edge_collapses(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    _show(qtbot, window)
+    window.splitter.drag_handle(0)
+    assert _left(window) == 0
+    assert not window.toggle_left_action.isChecked()
+
+
+def test_selecting_page_shows_left_panel(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """左欄收起時點導覽的「準備方塊」：左欄重新顯示。"""
+    window = make_window()
+    _show(qtbot, window)
+    window.set_page(PAGE_SOLVE)
+    window.toggle_left_action.trigger()
+    assert _left(window) == 0
+    window.page_switch.buttons[PAGE_PREPARE].click()
+    assert window.current_page() == PAGE_PREPARE
+    assert _left(window) > 0
+
+
+def test_collapsed_left_panel_restored(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """收起後關閉再開啟：仍收起、action 未勾選；再顯示回到收起前的寬度。"""
+    window = make_window()
+    _show(qtbot, window)
+    window.splitter.drag_handle(500)
+    width = _left(window)
+    window.toggle_left_action.trigger()
+    window.close()
+    again = make_window()
+    _show(qtbot, again)
+    assert _left(again) == 0
+    assert not again.toggle_left_action.isChecked()
+    again.toggle_left_action.trigger()
+    assert _left(again) == width
+
+
+def test_collapse_solve_settings(make_window: Callable[..., MainWindow]) -> None:
+    """摺疊後只剩摘要（解法・策略・限定轉法）；開始求解一律顯示；點摘要展開。"""
+    window = make_window()
+    _select(window.method_combo, "cfop")
+    for face, check in window.face_checks.items():
+        check.setChecked(face in "RU")
+    assert not window.solve_bar.is_collapsed()
+    assert window.summary_button.isHidden()
+    window.settings_toggle.click()
+    assert window.solve_bar.is_collapsed()
+    assert window.method_combo.isHidden() or not window.method_combo.isVisibleTo(window)
+    assert not window.summary_button.isHidden()
+    text = window.summary_button.text()
+    assert "CFOP" in text and "IDA*" in text and "<U,R>" in text
+    assert window.solve_button.isVisibleTo(window.solve_bar)
+    window.summary_button.click()
+    assert not window.solve_bar.is_collapsed()
+    assert window.summary_button.isHidden()
+
+
+def test_summary_follows_settings(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.settings_toggle.click()
+    _select(window.method_combo, "lbl")
+    assert "LBL" in window.summary_button.text()
+
+
+def test_collapse_moves_results_up(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    _show(qtbot, window)
+    window.set_page(PAGE_SOLVE)
+    qtbot.wait(10)
+    before = _top(window, window.panel)
+    window.settings_toggle.click()
+    qtbot.wait(10)
+    assert _top(window, window.panel) < before
+
+
+def test_collapsed_settings_restored(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.settings_toggle.click()
+    window.close()
+    again = make_window()
+    assert again.solve_bar.is_collapsed()
+    assert not again.summary_button.isHidden()

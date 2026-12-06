@@ -225,6 +225,7 @@ QToolButton[role="icon"] {{ padding: 4px; }}
 QPushButton[role="ghost"]:hover, QToolButton[role="ghost"]:hover,
 QToolButton[role="icon"]:hover {{ background: {t.control}; color: {t.text}; }}
 
+QPushButton[role="summary"] {{ text-align: left; padding: 6px 10px; }}
 QToolButton[role="steptab"] {{
     background: transparent; color: {t.text_secondary}; border: none; border-radius: 0;
     border-bottom: 2px solid transparent; padding: 10px 2px 8px 2px; font-size: {FONT_TITLE - 1}px;
@@ -272,6 +273,17 @@ QComboBox QAbstractItemView {{
 
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 QSplitter::handle {{ background: transparent; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
+QScrollBar::handle:vertical {{
+    background: {t.control_hover}; border-radius: 3px; min-height: 32px; margin: 2px;
+}}
+QScrollBar::handle:horizontal {{
+    background: {t.control_hover}; border-radius: 3px; min-width: 32px; margin: 2px;
+}}
+QScrollBar::handle:hover {{ background: {t.text_muted}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QSlider::groove:horizontal {{ height: 4px; background: {t.control}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {t.accent}; border-radius: 2px; }}
 QSlider::handle:horizontal {{

@@ -1,12 +1,13 @@
 """desktop-ui：共用小元件（分段按鈕、流式排版、圖示）。"""
 
 import pytest
-from PySide6.QtCore import QSize
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt
+from PySide6.QtGui import QEnterEvent
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from pytestqt.qtbot import QtBot
 
 from cube_solver.gui import icons
-from cube_solver.gui.widgets import FlowLayout, SegmentedControl
+from cube_solver.gui.widgets import FlowLayout, PaneHandle, PaneSplitter, SegmentedControl
 
 # ── 分段按鈕 ──────────────────────────────────────────────────────
 
@@ -89,3 +90,54 @@ def test_icon_has_1x_and_2x() -> None:
 def test_unknown_icon() -> None:
     with pytest.raises(KeyError):
         icons.icon("nope", "#000000")
+
+
+# ── 分隔線（resizable-panes） ──────────────────────────────────────
+
+
+def _splitter(qtbot: QtBot) -> PaneSplitter:
+    splitter = PaneSplitter(Qt.Orientation.Horizontal)
+    for _ in range(2):
+        w = QWidget()
+        w.setMinimumWidth(50)
+        splitter.addWidget(w)
+    splitter.resize(600, 300)
+    splitter.setSizes([300, 300])
+    qtbot.addWidget(splitter)
+    splitter.show()
+    qtbot.waitExposed(splitter)
+    return splitter
+
+
+def test_pane_handle_width_and_cursor(qtbot: QtBot) -> None:
+    """可抓範圍 8px，游標為左右調整。"""
+    splitter = _splitter(qtbot)
+    handle = splitter.handle(1)
+    assert isinstance(handle, PaneHandle)
+    assert splitter.handleWidth() == 8
+    assert handle.cursor().shape() == Qt.CursorShape.SplitHCursor
+
+
+def test_pane_handle_highlight_on_hover(qtbot: QtBot) -> None:
+    """平常不畫線；滑鼠進入時 highlighted，離開後恢復。"""
+    splitter = _splitter(qtbot)  # 留住參照，否則 splitter 與 handle 會被回收
+    handle = splitter.handle(1)
+    assert isinstance(handle, PaneHandle)
+    assert not handle.highlighted
+    QApplication.sendEvent(handle, QEnterEvent(QPointF(4, 10), QPointF(4, 10), QPointF(4, 10)))
+    assert handle.highlighted
+    QApplication.sendEvent(handle, QEvent(QEvent.Type.Leave))
+    assert not handle.highlighted
+
+
+def test_pane_handle_double_click(qtbot: QtBot) -> None:
+    splitter = _splitter(qtbot)
+    with qtbot.waitSignal(splitter.handleDoubleClicked, timeout=1000):
+        qtbot.mouseDClick(splitter.handle(1), Qt.MouseButton.LeftButton)
+
+
+def test_drag_handle(qtbot: QtBot) -> None:
+    """drag_handle(x) 把分隔線移到 x，第一欄寬度跟著改變。"""
+    splitter = _splitter(qtbot)
+    splitter.drag_handle(200)
+    assert abs(splitter.sizes()[0] - 200) <= 8

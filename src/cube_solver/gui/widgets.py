@@ -1,16 +1,18 @@
-"""共用小元件：步驟導覽、分段按鈕、流式排版與標籤。
+"""共用小元件：步驟導覽、分段按鈕、分隔線、流式排版與標籤。
 
 這些元件只設定 `role` property，外觀全部由 `theme.py` 決定。
 """
 
 from PySide6.QtCore import QEvent, QMargins, QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QEnterEvent, QIcon, QMouseEvent, QPainter, QPaintEvent, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
     QLabel,
     QLayout,
     QLayoutItem,
+    QSplitter,
+    QSplitterHandle,
     QToolButton,
     QWidget,
 )
@@ -132,6 +134,82 @@ class StepTabs(_ExclusiveButtons):
         if event.type() == QEvent.Type.PaletteChange:
             self._refresh_badges()
         super().changeEvent(event)
+
+
+class PaneHandle(QSplitterHandle):
+    """分隔線：平常不畫（少用線條），滑鼠滑過或拖曳時在中央畫一條 2px 的強調色細線。
+
+    可抓的範圍是整個 handle 寬度（8px），所以不必畫出來也好抓。
+    """
+
+    def __init__(self, orientation: Qt.Orientation, parent: QSplitter) -> None:
+        super().__init__(orientation, parent)
+        self.highlighted = False
+        """滑鼠在上面或正在拖曳。"""
+        self._pressed = False
+        self.setCursor(
+            Qt.CursorShape.SplitHCursor
+            if orientation == Qt.Orientation.Horizontal
+            else Qt.CursorShape.SplitVCursor
+        )
+
+    def _set_highlighted(self, value: bool) -> None:
+        if value != self.highlighted:
+            self.highlighted = value
+            self.update()
+
+    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802  # Qt 的命名
+        self._set_highlighted(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
+        # 拖曳中滑鼠可能暫時離開 handle，線要一直顯示到放開為止
+        self._set_highlighted(self._pressed)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._pressed = True
+        self._set_highlighted(True)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self._pressed = False
+        self._set_highlighted(self.underMouse())
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        splitter = self.splitter()
+        if isinstance(splitter, PaneSplitter):
+            splitter.handleDoubleClicked.emit()
+        super().mouseDoubleClickEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        if not self.highlighted:
+            return
+        painter = QPainter(self)
+        color = QColor(theme.current().accent)
+        if self.orientation() == Qt.Orientation.Horizontal:
+            painter.fillRect(QRectF(self.width() / 2 - 1, 0, 2, self.height()), color)
+        else:
+            painter.fillRect(QRectF(0, self.height() / 2 - 1, self.width(), 2), color)
+        painter.end()
+
+
+class PaneSplitter(QSplitter):
+    """可拖拉的分隔區：handle 平常隱形、滑過才出現細線；雙擊 handle 發出 `handleDoubleClicked`。"""
+
+    handleDoubleClicked = Signal()
+
+    def __init__(self, orientation: Qt.Orientation, parent: QWidget | None = None) -> None:
+        super().__init__(orientation, parent)
+        self.setHandleWidth(8)
+
+    def createHandle(self) -> QSplitterHandle:  # noqa: N802  # Qt 的命名
+        return PaneHandle(self.orientation(), self)
+
+    def drag_handle(self, position: int) -> None:
+        """把第一條分隔線移到 `position`（與拖曳相同的規則，含最小寬度與收起）。"""
+        self.moveSplitter(position, 1)
 
 
 class FlowLayout(QLayout):

@@ -1,8 +1,8 @@
-"""使用者設定：轉動記號、解法顯示方式、顏色配置與視窗大小，存成資料夾裡的 settings.ini。"""
+"""使用者設定：轉動記號、解法顯示方式、顏色配置、視窗大小與版面，存成資料夾裡的 settings.ini。"""
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QRect, QSettings
+from PySide6.QtCore import QRect, QSettings
 
 from cube_solver.colors.scheme import STANDARD_ID
 
@@ -64,15 +64,35 @@ class UiSettings:
         self._qs.sync()
 
     @property
-    def splitter(self) -> QByteArray | None:
-        """左右兩欄的比例（`QSplitter.saveState()` 的結果）；沒有時為 None。"""
-        return self._bytes("splitter")
+    def left_width(self) -> int | None:
+        """左欄寬度（收起前的寬度）；沒有或無效時為 None。"""
+        try:
+            value = int(self._qs.value("left_width", 0))
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
 
-    @splitter.setter
-    def splitter(self, value: QByteArray) -> None:
-        self._qs.setValue("splitter", value)
+    @left_width.setter
+    def left_width(self, value: int) -> None:
+        self._qs.setValue("left_width", int(value))
         self._qs.sync()
 
-    def _bytes(self, key: str) -> QByteArray | None:
-        value = self._qs.value(key)
-        return value if isinstance(value, QByteArray) and not value.isEmpty() else None
+    @property
+    def left_collapsed(self) -> bool:
+        """左欄是否收起。"""
+        return str(self._qs.value("left_collapsed", "false")).lower() == "true"
+
+    @left_collapsed.setter
+    def left_collapsed(self, value: bool) -> None:
+        self._qs.setValue("left_collapsed", "true" if value else "false")
+        self._qs.sync()
+
+    @property
+    def solve_settings_collapsed(self) -> bool:
+        """求解頁的設定區是否摺疊。"""
+        return str(self._qs.value("solve_settings_collapsed", "false")).lower() == "true"
+
+    @solve_settings_collapsed.setter
+    def solve_settings_collapsed(self, value: bool) -> None:
+        self._qs.setValue("solve_settings_collapsed", "true" if value else "false")
+        self._qs.sync()

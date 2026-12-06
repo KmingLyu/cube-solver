@@ -20,14 +20,20 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QRect, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QGuiApplication, QKeySequence
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QGuiApplication,
+    QKeySequence,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPushButton,
-    QSplitter,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -48,7 +54,7 @@ from cube_solver.gui.settings import DISPLAY_MODES, UiSettings
 from cube_solver.gui.solution_panel import SolutionPanel
 from cube_solver.gui.solve_bar import SolveBar
 from cube_solver.gui.solve_worker import FunctionThread
-from cube_solver.gui.widgets import StepTabs
+from cube_solver.gui.widgets import PaneSplitter, StepTabs
 from cube_solver.notation import mapping, standard
 
 PAGE_PREPARE = 0
@@ -56,6 +62,11 @@ PAGE_SOLVE = 1
 PAGE_LABELS = ["準備方塊", "求解"]
 DEFAULT_WINDOW_SIZE = (1280, 760)
 """第一次開啟（或保存的大小無效）時的視窗大小。"""
+DEFAULT_LEFT_WIDTH = 440
+"""左欄的預設寬度（雙擊分隔線回到這裡）。"""
+LEFT_MIN_WIDTH = 300
+"""左欄的最小寬度；拖到小於它的一半就整個收起（Qt 的內建行為）。"""
+RIGHT_MIN_WIDTH = 360
 FACELET_COUNT = 54
 
 
@@ -144,7 +155,7 @@ class MainWindow(QMainWindow):
         self._load_choices()
         self._connect()
         self._restore_geometry()
-        self.set_page(PAGE_PREPARE)
+        self.set_page(PAGE_PREPARE, reveal=False)
         self._update_solve_enabled()
         self._update_playback_enabled()
 
@@ -174,7 +185,7 @@ class MainWindow(QMainWindow):
         self.side_stack.addWidget(self.prepare)
         self.side_stack.addWidget(solve_side)
         left = QWidget()
-        left.setMinimumWidth(340)
+        left.setMinimumWidth(LEFT_MIN_WIDTH)
         col = QVBoxLayout(left)
         col.setContentsMargins(theme.SPACE_LG, theme.SPACE_LG, theme.SPACE_SM, theme.SPACE_LG)
         col.addWidget(self.side_stack)
@@ -189,20 +200,22 @@ class MainWindow(QMainWindow):
         self.reset_view_button.setParent(self.view)
         self.view.installEventFilter(self)
         right = QWidget()
+        right.setMinimumWidth(RIGHT_MIN_WIDTH)
         col = QVBoxLayout(right)
         col.setContentsMargins(theme.SPACE_MD, theme.SPACE_LG, theme.SPACE_LG, theme.SPACE_LG)
         col.setSpacing(theme.SPACE_MD)
         col.addWidget(self.view, 1)
         col.addWidget(self.bottom_stack)
 
-        self.splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.splitter.setChildrenCollapsible(False)
-        self.splitter.setHandleWidth(1)
+        # 分隔線平常看不到、滑過才出現；左欄可以收起（拖到最左邊或 ⌘\），3D 不行
+        self.splitter = PaneSplitter(Qt.Orientation.Horizontal)
         self.splitter.addWidget(left)
         self.splitter.addWidget(right)
+        self.splitter.setCollapsible(0, True)
+        self.splitter.setCollapsible(1, False)
+        # 視窗變大小時只有 3D 跟著變，左欄維持使用者調好的寬度
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([440, DEFAULT_WINDOW_SIZE[0] - 440])
 
         central = QWidget()
         root = QVBoxLayout(central)
@@ -241,6 +254,8 @@ class MainWindow(QMainWindow):
         self.allowed_edit = bar.allowed_edit
         self.rotations_check = bar.rotations_check
         self.restrict_button = bar.restrict_button
+        self.settings_toggle = bar.settings_toggle
+        self.summary_button = bar.summary_button
         self.solve_button = bar.solve_button
         self.message_label = panel.message_label
         self.total_label = panel.total_label
@@ -344,6 +359,13 @@ class MainWindow(QMainWindow):
             pages.addAction(action)
             view_menu.addAction(action)
         view_menu.addSeparator()
+        self.toggle_left_action = QAction("顯示左欄", self)
+        self.toggle_left_action.setCheckable(True)
+        self.toggle_left_action.setChecked(True)
+        self.toggle_left_action.setShortcut(QKeySequence("Ctrl+\\"))
+        self.toggle_left_action.triggered.connect(self.set_left_panel_visible)
+        self.addAction(self.toggle_left_action)
+        view_menu.addAction(self.toggle_left_action)
         display_menu = QMenu("解法顯示方式", self)
         modes = QActionGroup(self)
         self.display_actions: dict[str, QAction] = {}
@@ -425,7 +447,12 @@ class MainWindow(QMainWindow):
         self.random_button.clicked.connect(self.random_scramble)
         self.solve_button.clicked.connect(self.solve)
         self.next_page_button.clicked.connect(lambda: self.set_page(PAGE_SOLVE))
-        self.page_switch.currentChanged.connect(self.set_page)
+        # 用「點了哪一頁」而不是「頁面改變」：左欄收起時點目前這一頁，也要把左欄打開
+        self.page_switch.group.idClicked.connect(self.set_page)
+        self.splitter.splitterMoved.connect(self._on_splitter_moved)
+        self.splitter.handleDoubleClicked.connect(self.reset_left_width)
+        self.solve_bar.set_collapsed(self._settings.solve_settings_collapsed)
+        self.solve_bar.collapsedChanged.connect(self._save_settings_collapsed)
         self.start_button.clicked.connect(self.to_start)
         self.prev_button.clicked.connect(self.step_back)
         self.play_button.clicked.connect(self.toggle_play)
@@ -441,14 +468,22 @@ class MainWindow(QMainWindow):
         self.input_tabs.currentChanged.connect(self._refresh_preview)
         self.elapsed_timer.timeout.connect(self._update_elapsed)
 
+    def _save_settings_collapsed(self, collapsed: bool) -> None:
+        self._settings.solve_settings_collapsed = collapsed
+
     # ── 頁面與視窗 ────────────────────────────────────────────────
 
     def current_page(self) -> int:
         """目前的頁面（`PAGE_PREPARE` 或 `PAGE_SOLVE`）。"""
         return self.side_stack.currentIndex()
 
-    def set_page(self, page: int) -> None:
-        """切換頁面：左欄與 3D 下方一起換；3D 本身不動。"""
+    def set_page(self, page: int, reveal: bool = True) -> None:
+        """切換頁面：左欄與 3D 下方一起換；3D 本身不動。
+
+        `reveal` 為 True 時，左欄收起就先打開：選頁面就是要看那一頁的操作。
+        """
+        if reveal and self.left_panel_collapsed():
+            self.set_left_panel_visible(True)
         for stack in (self.side_stack, self.bottom_stack):
             stack.setCurrentIndex(page)
         self.page_switch.setCurrentIndex(page)
@@ -467,14 +502,66 @@ class MainWindow(QMainWindow):
                 s.availableGeometry().contains(rect.topLeft()) for s in QGuiApplication.screens()
             ):
                 self.move(rect.topLeft())
-        splitter = self._settings.splitter
-        if splitter is not None:
-            self.splitter.restoreState(splitter)
+        self._left_width = self._settings.left_width or DEFAULT_LEFT_WIDTH
+        self._left_collapsed = self._settings.left_collapsed
+        self._layout_applied = False
+
+    def showEvent(self, event: QShowEvent) -> None:  # noqa: N802  # Qt 的命名
+        """第一次顯示時才套用左欄寬度：這時 splitter 已有實際寬度，`setSizes` 才會精確。"""
+        super().showEvent(event)
+        if not self._layout_applied:
+            self._layout_applied = True
+            self._apply_left_width(0 if self._left_collapsed else self._left_width)
+
+    # ── 左欄寬度 ──────────────────────────────────────────────────
+
+    def _apply_left_width(self, width: int) -> None:
+        total = sum(self.splitter.sizes()) or self.splitter.width()
+        self.splitter.setSizes([width, max(0, total - width)])
+        self._sync_left_action()
+
+    def left_panel_collapsed(self) -> bool:
+        """左欄是否收起（寬度為 0）。"""
+        if not self._layout_applied:
+            return self._left_collapsed
+        return self.splitter.sizes()[0] == 0
+
+    def set_left_panel_visible(self, visible: bool) -> None:
+        """顯示或收起左欄；顯示時回到收起前的寬度。"""
+        if not self._layout_applied:
+            self._left_collapsed = not visible
+            self._sync_left_action()
+            return
+        if not visible and not self.left_panel_collapsed():
+            self._left_width = self.splitter.sizes()[0]
+        self._apply_left_width(self._left_width if visible else 0)
+
+    def toggle_left_panel(self) -> None:
+        """切換左欄的顯示與收起。"""
+        self.set_left_panel_visible(self.left_panel_collapsed())
+
+    def reset_left_width(self) -> None:
+        """左欄回到預設寬度（雙擊分隔線）。"""
+        self._left_width = DEFAULT_LEFT_WIDTH
+        self._apply_left_width(DEFAULT_LEFT_WIDTH)
+
+    def _on_splitter_moved(self, _pos: int, _index: int) -> None:
+        width = self.splitter.sizes()[0]
+        if width > 0:
+            self._left_width = width
+        self._sync_left_action()
+
+    def _sync_left_action(self) -> None:
+        self.toggle_left_action.blockSignals(True)
+        self.toggle_left_action.setChecked(not self.left_panel_collapsed())
+        self.toggle_left_action.blockSignals(False)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802  # Qt 的命名
-        """關閉時記住視窗大小與左右比例。"""
+        """關閉時記住視窗大小、左欄寬度與是否收起。"""
         self._settings.window_rect = QRect(self.pos(), self.size())
-        self._settings.splitter = self.splitter.saveState()
+        if self._layout_applied:  # 從沒顯示過的視窗沒有實際的寬度，保留原本的設定
+            self._settings.left_width = self._left_width
+            self._settings.left_collapsed = self.left_panel_collapsed()
         self.preferences.close()
         super().closeEvent(event)
 
@@ -725,8 +812,11 @@ class MainWindow(QMainWindow):
     # ── 求解 ──────────────────────────────────────────────────────
 
     def solve(self) -> None:
-        """切到求解頁，在背景執行緒求解；完成後顯示解法並載入播放器。"""
-        self.set_page(PAGE_SOLVE)
+        """切到求解頁，在背景執行緒求解；完成後顯示解法並載入播放器。
+
+        左欄收起時不自動打開：使用者可能正專心看 3D，結果在打開左欄後就看得到。
+        """
+        self.set_page(PAGE_SOLVE, reveal=False)
         if self._thread is not None or not self._tables_ready:
             return
         facelets = None
