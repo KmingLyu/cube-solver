@@ -75,7 +75,7 @@
 uv sync                             # 安裝 Python 3.12 與套件
 uv run cube-solver                  # 開啟桌面程式（第一次會建表）
 uv run cube-solver build-tables     # 只建表，不開視窗
-uv run cube-solver --self-test      # 不開視窗，求解固定打亂並驗證（結束碼 0 = 成功）
+uv run cube-solver --self-test      # 不開視窗，求解固定打亂並驗證、確認介面可載入（結束碼 0 = 成功）
 uv run pytest                       # 全部測試（含里程碑驗收，約數分鐘）
 uv run pytest -m "not slow"         # 略過大量隨機的驗收測試（約 1 分鐘；只改介面的 change 用這個）
 uv run ruff check                   # lint
@@ -107,11 +107,13 @@ bash packaging/build_macos.sh
 
 產出的 App 只支援執行打包的那台機器的晶片（Apple Silicon 或 Intel）。
 
-**Windows**（需先安裝 [Inno Setup 6](https://jrsoftware.org/isinfo.php)；產出 `dist\CubeSolver-Setup.exe`）：
+**Windows**（需先安裝 [Inno Setup](https://jrsoftware.org/isinfo.php) 6 以上；產出 `dist\CubeSolver-Setup.exe`）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 ```
+
+腳本會自動尋找 Inno Setup（依序找 PATH、登錄檔、預設安裝位置）。執行 PyInstaller 時只用最小的 PATH（Windows 系統資料夾與 uv），所以 PATH 上的 Anaconda、Git 等程式附帶的 DLL 不會被打包進去，不需要手動調整 PATH。若出現「打包中止：下列 DLL 來自專案環境與 Windows 以外的資料夾」，代表有外部 DLL 被收進來（例如直接執行 `pyinstaller` 而沒有透過腳本），訊息會列出每個檔案與來源。
 
 **App 圖示**：原始圖放在 `packaging/icon-source.png`（圓角外的黑色背景會自動變透明）。換圖後重新產生 Mac 的 `.icns`、Windows 的 `.ico` 與視窗用的 `gui/assets/icon.png`，再重新打包：
 
@@ -121,8 +123,8 @@ uv run python packaging/make_icons.py
 
 產生 `.icns` 需要 Mac 內建的 `iconutil`；在其他系統執行只會產生 `.ico` 與 PNG。
 
-兩個腳本都會對打包結果執行兩次 `--self-test`（第二次應在數秒內完成，代表表與編譯快取都有沿用）。
-Windows 的打包程式沒有終端機，自我測試失敗時原因寫在資料夾的 `self-test.log`。
+兩個腳本都會對打包結果執行兩次 `--self-test`（第二次應在數秒內完成，代表表與編譯快取都有沿用）。自我測試除了求解驗證，也會以不顯示畫面的方式載入介面套件（PySide6、pyqtgraph），打包漏掉或收錯 DLL 時會在這一步失敗；但不會測 3D 繪圖，畫面仍需實際開啟確認。
+Windows 的打包程式沒有終端機，自我測試的結果（失敗時含原因）寫在資料夾的 `self-test.log`，打包腳本會印出來。
 
 ## 在 Python 中使用
 

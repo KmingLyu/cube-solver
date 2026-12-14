@@ -38,6 +38,36 @@ a = Analysis(  # noqa: F821
     ],
     noarchive=False,
 )
+
+
+def _check_binary_sources(binaries: list[tuple[str, str, str]]) -> None:
+    """Windows：收進來的 DLL 只能來自專案 .venv、其基底 Python 與 Windows 系統資料夾。
+
+    為什麼要檢查：PyInstaller 解析 DLL 依賴時會搜尋 PATH，可能收進 Anaconda、Git、MiKTeX
+    等程式附帶的同名 DLL（ICU、UCRT、OpenSSL）。它們會蓋過 Windows 內建版本，
+    曾造成 Qt 載入失敗。發現時中止而不是自動剔除，因為剔除可能少掉真正需要的 DLL。
+    """
+    allowed = [
+        os.path.normcase(os.path.abspath(p)) + os.sep
+        for p in (sys.prefix, sys.base_prefix, os.environ.get("SystemRoot", r"C:\Windows"))
+    ]
+    foreign = [
+        (dest, src)
+        for dest, src, _kind in binaries
+        if not os.path.normcase(os.path.abspath(src)).startswith(tuple(allowed))
+    ]
+    if foreign:
+        lines = "\n".join(f"  {dest}  ←  {src}" for dest, src in sorted(foreign))
+        raise SystemExit(
+            "打包中止：下列 DLL 來自專案環境與 Windows 以外的資料夾（多半是 PATH 上其他程式的）：\n"
+            f"{lines}\n"
+            "請用 packaging\\build_windows.ps1 打包（會使用乾淨的 PATH）。"
+        )
+
+
+if sys.platform == "win32":
+    _check_binary_sources(a.binaries)
+
 pyz = PYZ(a.pure)  # noqa: F821
 
 exe = EXE(  # noqa: F821

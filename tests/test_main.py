@@ -60,3 +60,27 @@ def test_self_test_succeeds() -> None:
     result = _run("--self-test")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "self-test OK" in result.stdout
+
+
+def test_self_test_checks_gui() -> None:
+    """--self-test 也以不顯示畫面的方式載入介面，輸出標示介面檢查通過。"""
+    result = _run("--self-test")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "介面 OK" in result.stdout
+
+
+def test_self_test_fails_when_gui_cannot_load(tmp_path: Path) -> None:
+    """介面模組無法載入時（例如打包漏了 DLL），--self-test 結束碼非 0 並印出原因。"""
+    # sys.modules 中放 None 會讓 import 立刻失敗，模擬打包後 Qt DLL 載入失敗
+    code = (
+        "import sys; sys.modules['cube_solver.gui.app'] = None; "
+        "from pathlib import Path; from cube_solver.__main__ import self_test; "
+        f"sys.exit(self_test(Path(r'{tmp_path}')))"
+    )
+    env = {**os.environ, "DATA_DIR": str(DATA)}
+    result = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=600
+    )
+    assert result.returncode != 0
+    assert "cube_solver.gui.app" in result.stderr
+    assert "cube_solver.gui.app" in (tmp_path / "self-test.log").read_text(encoding="utf-8")
