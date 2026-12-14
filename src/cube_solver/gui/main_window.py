@@ -67,6 +67,8 @@ LEFT_MIN_WIDTH = 300
 """左欄的最小寬度；拖到小於它的一半就整個收起（Qt 的內建行為）。"""
 RIGHT_MIN_WIDTH = 360
 FACELET_COUNT = 54
+DEFAULT_OPTIMAL_STRATEGY = "kociemba"
+"""「最佳解」開啟時預設的策略。"""
 
 
 @dataclass(frozen=True)
@@ -458,7 +460,9 @@ class MainWindow(QMainWindow):
         self.facelet_editor.set_scheme(current)
 
     def _connect(self) -> None:
-        self._kept_strategy = str(self.strategy_combo.currentData())
+        # 最佳解預設用 Kociemba：數秒內就有 ≤ 20 步的解；IDA* 保證最短，但隨機狀態常要跑滿時限。
+        # 使用者改選後會記在這裡，切到多段解法再切回來時還原
+        self._kept_strategy = DEFAULT_OPTIMAL_STRATEGY
         self.method_combo.currentIndexChanged.connect(self._update_strategy_choices)
         self._update_strategy_choices()
         self.notation_combo.currentIndexChanged.connect(self._on_notation_changed)

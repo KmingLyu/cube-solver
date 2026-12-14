@@ -1572,3 +1572,37 @@ def test_prepare_page_fits_current_input(
     window.input_tabs.setCurrentIndex(0)
     qtbot.wait(10)
     assert _top(window, window.next_page_button) - bottom(window.random_button) == gap_next
+
+
+# ══ kociemba-default：最佳解的策略預設為 Kociemba ══════════════════════
+
+
+def test_optimal_defaults_to_kociemba(
+    qtbot: QtBot, make_window: Callable[..., MainWindow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """開啟主視窗（解法為最佳解）時策略為 Kociemba，求解時傳入 strategy="kociemba"。"""
+    window = make_window()
+    assert window.method_combo.currentData() == "optimal"
+    assert window.strategy_combo.currentData() == "kociemba"
+    assert window.strategy() == "kociemba"
+    calls: list[dict] = []
+    original = api.solve
+
+    def spy(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(api, "solve", spy)
+    window.scramble_edit.setPlainText("R U F'")
+    window.solve()
+    qtbot.waitUntil(lambda: not window.is_solving(), timeout=SOLVE_TIMEOUT_MS)
+    assert calls and calls[-1]["strategy"] == "kociemba"
+
+
+def test_choosing_ida_is_kept(make_window: Callable[..., MainWindow]) -> None:
+    """最佳解改選 IDA*，切到 CFOP 再切回最佳解：仍是 IDA*。"""
+    window = make_window()
+    _select(window.strategy_combo, "ida")
+    _select(window.method_combo, "cfop")
+    _select(window.method_combo, "optimal")
+    assert window.strategy_combo.currentData() == "ida"
