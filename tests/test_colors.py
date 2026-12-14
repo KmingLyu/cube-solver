@@ -112,3 +112,13 @@ def test_rgba_for_every_color() -> None:
     """六種顏色都有繪圖用的 RGBA。"""
     assert set(scheme.RGBA) == set(scheme.COLOR_NAMES)
     assert all(len(v) == 4 for v in scheme.RGBA.values())
+
+
+def test_white_bottom_blue_front() -> None:
+    """白底藍前：白底綠前沿垂直軸轉半圈（前後、左右互換），讀取後通過合法性檢查。"""
+    assert "white-bottom-blue-front" in scheme.list_schemes()
+    s = scheme.load("white-bottom-blue-front")
+    assert s.name == "白底藍前"
+    assert s.faces == {
+        "U": "yellow", "D": "white", "F": "blue", "B": "green", "R": "red", "L": "orange",
+    }  # fmt: skip
