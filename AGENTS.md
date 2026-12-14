@@ -12,7 +12,7 @@
 - 每個 change：
   1. `/opsx:propose <名稱>` 產生 proposal、design、tasks 與差異規格（`ADDED` / `MODIFIED` / `REMOVED Requirements`），給使用者確認後才實作
   2. `/opsx:apply` 實作：先寫測試（Scenario → pytest），再寫程式
-  3. `uv run pytest` 與 `ruff check` 全綠才算完成
+  3. 測試與 `ruff check` 全綠才算完成：有修改演算法核心（`src/cube_solver/` 中 `gui/` 與 `__main__.py` 以外的程式碼，或 `methods/presets/*.yaml`）的 change 跑完整的 `uv run pytest`（約 18 分鐘）；只改介面、文件、打包或資料檔的介面類 change 只跑 `uv run pytest -m "not slow"`
   4. 更新 `README.md`（必要時也更新 `docs/architecture.md`）
   5. `/opsx:archive` 把差異併回 `openspec/specs/`，並確認 `openspec validate --all --strict` 通過
   6. 一個 change 一個 commit，訊息開頭寫 change 名稱，例如 `desktop-app: PySide6 介面`
@@ -44,7 +44,8 @@
 uv run cube-solver                # 開啟桌面程式（建表 → 主視窗）
 uv run cube-solver build-tables   # 只建表
 uv run cube-solver --self-test    # 不開視窗的自我測試
-uv run pytest                     # 測試（介面測試用 offscreen，不跳視窗）
+uv run pytest                     # 全部測試（約 18 分鐘；介面測試用 offscreen，不跳視窗）
+uv run pytest -m "not slow"       # 略過演算法驗收測試（介面類 change 用這個）
 uv run ruff check .               # lint
 bash packaging/build_macos.sh     # Mac 打包（.app、.dmg）
 openspec list               # 進行中的 change

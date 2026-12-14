@@ -77,7 +77,7 @@ uv run cube-solver                  # 開啟桌面程式（第一次會建表）
 uv run cube-solver build-tables     # 只建表，不開視窗
 uv run cube-solver --self-test      # 不開視窗，求解固定打亂並驗證（結束碼 0 = 成功）
 uv run pytest                       # 全部測試（含里程碑驗收，約數分鐘）
-uv run pytest -m "not slow"         # 略過大量隨機的驗收測試
+uv run pytest -m "not slow"         # 略過大量隨機的驗收測試（約 1 分鐘；只改介面的 change 用這個）
 uv run ruff check                   # lint
 uv run ruff format                  # 格式化
 ```
