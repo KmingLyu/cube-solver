@@ -13,6 +13,7 @@ aliases:
 - `collapse`：標準記號 → 自訂代號，用最長匹配；收不掉的保留標準記號。
   對應到本版不支援的轉法（寬層轉、M/E/S）的代號不用於輸出。
 - `translate`：一段打亂從一種記號換成另一種（介面切換「轉動記號」時用）。
+- `expand_text`：打亂文字 → 標準 token 的唯一入口，支援括號群組與次方（見 grouping.py）。
 """
 
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from cube_solver.errors import InvalidInputError, UnsupportedMoveError
-from cube_solver.notation import standard
+from cube_solver.notation import grouping, standard
 
 PRESET_DIR = Path(__file__).resolve().parent / "presets"
 STANDARD = "standard"
@@ -69,13 +70,14 @@ def load(name: str) -> Notation:
         raise InvalidInputError(f"記號 {name}：aliases 必須是對照表")
     aliases: dict[str, tuple[str, ...]] = {}
     for alias, seq in raw.items():
-        tokens = standard.tokenize(str(seq))
-        if not tokens:
-            raise InvalidInputError(f"記號 {name}：代號 {alias} 沒有對應的轉法")
         try:
-            aliases[str(alias)] = tuple(_normalize(t) for t in tokens)
+            # 定義也可以用括號群組；定義裡只能寫標準記號，不能引用其他代號
+            tokens = grouping.expand(grouping.parse(str(seq)), lambda t: [_normalize(t)])
         except InvalidInputError as e:
             raise InvalidInputError(f"記號 {name}：代號 {alias} 的定義有誤（{e}）") from e
+        if not tokens:
+            raise InvalidInputError(f"記號 {name}：代號 {alias} 沒有對應的轉法")
+        aliases[str(alias)] = tuple(tokens)
     return Notation(name=str(data.get("name", name)), aliases=aliases)
 
 
@@ -98,6 +100,17 @@ def expand(tokens: list[str], notation: Notation | None) -> list[str]:
         else:
             result.append(standard.normalize_token(token))
     return result
+
+
+def expand_text(text: str, notation: Notation | None) -> list[str]:
+    """打亂文字（可含自訂代號、x/y/z 與括號群組）→ 標準 token。
+
+    Raises:
+        GroupSyntaxError: 括號群組寫法錯誤。
+        UnsupportedMoveError: 代號或 token 是本版不支援的轉法。
+        UnknownTokenError: 未定義的代號。
+    """
+    return grouping.expand(grouping.parse(text), lambda token: expand([token], notation))
 
 
 def collapse(tokens: list[str], notation: Notation | None) -> list[str]:
@@ -133,19 +146,33 @@ def translate(text: str, source: Notation | None, target: Notation | None) -> st
     """把一段打亂從 `source` 記號換成 `target` 記號（`None` 代表標準記號）。
 
     做法：先用 `source` 展開成標準記號，再用 `target` 做最長匹配。
+    括號群組與次方原樣保留，只轉換括號內的代號；最長匹配不跨越括號，否則就得改寫群組結構。
     最後再用 `target` 展開一次驗證：如果代號跟標準記號同名（例如把 `R` 定義成 `U`），
     轉出來的文字會被讀成別的轉法；這時寧可報錯，也不能偷偷改變方塊狀態。
 
     Raises:
         UnknownTokenError: 有未定義的代號。
         UnsupportedMoveError: 有本版不支援的轉法。
+        GroupSyntaxError: 括號群組寫法錯誤。
         NotationConflictError: 轉換結果無法還原原本的轉法。
     """
-    tokens = expand(standard.tokenize(text), source)
-    result = collapse(tokens, target)
-    if expand(result, target) != tokens:
+
+    def convert(seq: grouping.Sequence) -> list[str]:
+        parts: list[str] = []
+        run: list[str] = []  # 同一層連續的葉子（已展開成標準記號），遇到群組或結尾時一起收合
+        for node in seq:
+            if isinstance(node, grouping.Leaf):
+                run += expand([node.token], source)
+                continue
+            parts += collapse(run, target)
+            run = []
+            parts.append("(" + " ".join(convert(node.body)) + ")" + node.suffix)
+        return parts + collapse(run, target)
+
+    result = " ".join(convert(grouping.parse(text)))
+    if expand_text(result, target) != expand_text(text, source):
         name = target.name if target is not None else STANDARD
         raise NotationConflictError(
             f"記號 {name} 的代號與標準記號衝突，無法完整表示這段打亂，請調整代號名稱"
         )
-    return " ".join(result)
+    return result

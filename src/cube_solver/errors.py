@@ -56,6 +56,14 @@ class UnsupportedMoveError(NotationError):
     """本版不支援的轉法（寬層轉、M/E/S）。"""
 
 
+class GroupSyntaxError(NotationError):
+    """括號群組寫法錯誤。
+
+    `token` 是出問題的地方：沒配對的 `(` 或 `)`、空括號 `()`，
+    或次方文字（格式錯誤、為 0、超過 99，或使整段展開超過上限）。
+    """
+
+
 class MoveSetError(InvalidInputError):
     """限定轉法的格式錯誤，或與階段轉法的交集為空。"""
 

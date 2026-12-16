@@ -95,7 +95,7 @@ cube-solver/
 │   ├── __main__.py           # 入口：開視窗、build-tables、--self-test
 │   ├── paths.py              # 資料位置（DATA_DIR／使用者資料夾）與 numba 快取位置
 │   ├── core/                 # CubieCube、facelet、合法性
-│   ├── notation/             # 標準記號、自訂代號 mapping、frame、presets/*.yaml
+│   ├── notation/             # 標準記號、自訂代號 mapping、括號群組 grouping、frame、presets/*.yaml
 │   ├── tables/               # move table、PDB 的存讀與快取
 │   ├── search/               # IDA*、moveset、reachability、kociemba、optimal
 │   ├── engine/               # 通用階段引擎：stage、mask（貼紙遮罩）、coord_builder、pdb_builder、runner

@@ -5,6 +5,8 @@
 只放控制項；解析、預覽與記號轉換在 `MainWindow`。
 """
 
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QPlainTextEdit,
@@ -20,6 +22,9 @@ from cube_solver.gui.facelet_editor import FaceletEditor
 from cube_solver.gui.widgets import SegmentedControl, role_label, section_label
 
 INPUT_LABELS = ["打亂序列", "顏色編輯"]
+
+QWIDGETSIZE_MAX = (1 << 24) - 1
+"""Qt 的「沒有上限」高度（C++ 的 QWIDGETSIZE_MAX；PySide6 沒有匯出這個常數）。"""
 
 
 def _column() -> tuple[QWidget, QVBoxLayout]:
@@ -44,17 +49,31 @@ class PreparePage(QWidget):
         self.scramble_message = role_label("", "error")
         self.scramble_message.setWordWrap(True)
         self.scramble_message.hide()
+        # 含括號群組時顯示展開結果（唯讀，可選取複製）；和錯誤訊息同一位置，兩者不同時出現
+        self.scramble_expansion = role_label("", "muted")
+        self.scramble_expansion.setWordWrap(True)
+        self.scramble_expansion.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.scramble_expansion.hide()
+        # 這兩行訊息會依輸入出現／消失、高度跟著變：要讓堆疊重新取高度，
+        # 否則多出的空間會被攤進元件之間
+        self.scramble_message.installEventFilter(self)
+        self.scramble_expansion.installEventFilter(self)
         self.random_button = QPushButton("隨機打亂")
         scramble_page, col = _column()
         col.addWidget(section_label("打亂序列"))
         col.addWidget(self.scramble_edit)
         col.addWidget(self.scramble_message)
+        col.addWidget(self.scramble_expansion)
         col.addWidget(role_label("可用自訂代號，也可以包含整顆轉動 x、y、z。", "caption"))
         col.addSpacing(theme.SPACE_SM)
         row = QHBoxLayout()
         row.addWidget(self.random_button)
         row.addStretch(1)
         col.addLayout(row)
+        # 頁面比內容高時，多出來的空間放在最下面，元件之間維持固定間距
+        col.addStretch(1)
 
         # 顏色編輯：用展開圖與色票填入實體方塊的樣子（取代手打 facelet 字串）
         self.facelet_editor = FaceletEditor()
@@ -89,6 +108,12 @@ class PreparePage(QWidget):
         layout.addWidget(self.next_page_button)
         layout.addStretch(1)
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        """訊息行顯示、隱藏或改變大小時，重新讓堆疊貼合目前這一頁的高度。"""
+        if event.type() in (QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.Resize):
+            self._fit_current_page(self.input_tabs.currentIndex())
+        return super().eventFilter(watched, event)
+
     def _fit_current_page(self, index: int) -> None:
         """頁面堆疊只取目前這一頁的高度。
 
@@ -104,4 +129,25 @@ class PreparePage(QWidget):
             page.setSizePolicy(policy, policy)
             page.adjustSize()
         self.input_tabs.adjustSize()
+        self._cap_height()
         self.input_tabs.updateGeometry()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
+        """寬度變了，換行文字的高度也跟著變，要重新算堆疊的高度上限。"""
+        super().resizeEvent(event)
+        self._cap_height()
+
+    def _cap_height(self) -> None:
+        """把堆疊的高度上限設成目前這一頁「在目前寬度下」真正需要的高度。
+
+        會換行的訊息文字，大小提示是用很窄的寬度估的（行數多、很高）；QStackedWidget
+        又不會依寬度換算高度，於是整頁被撐高。這裡用實際寬度算出高度，當成上限。
+        寬度取整個左欄（堆疊左右沒有邊距，和左欄一樣寬）；不用堆疊自己的寬度，
+        因為 `adjustSize()` 剛把它縮成提示寬度，還不是實際寬度。
+        """
+        page = self.input_tabs.currentWidget()
+        layout = page.layout() if page is not None else None
+        if layout is None or not layout.hasHeightForWidth():
+            self.input_tabs.setMaximumHeight(QWIDGETSIZE_MAX)
+            return
+        self.input_tabs.setMaximumHeight(layout.totalHeightForWidth(self.width()))

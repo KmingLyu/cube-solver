@@ -100,7 +100,7 @@ def parse_state(state: str | CubieCube, notation: mapping.Notation | None = None
     text = state.strip()
     if looks_like_facelets(text):
         return ParsedState(to_cubie(text), frames.IDENTITY, None)
-    tokens = mapping.expand(standard.tokenize(text), notation)
+    tokens = mapping.expand_text(text, notation)
     moves, final_frame = frames.strip_rotations(tokens)
     return ParsedState(CubieCube().apply_moves(moves), final_frame, " ".join(tokens))
 

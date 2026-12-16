@@ -64,6 +64,20 @@ def normalize_token(token: str) -> str:
     return str(parse_token(token))
 
 
+def invert_token(token: str) -> str:
+    """單一面轉或整顆轉動的反向：轉 p 次的反向是轉 4 − p 次（`R`↔`R'`，`R2` 不變）。
+
+    Raises:
+        UnsupportedMoveError: 本版不支援的轉法。
+        UnknownTokenError: 不認得的 token。
+    """
+    if is_rotation(token):
+        axis, power = parse_rotation(token)
+        return axis + ("", "2", "'")[(4 - power) - 1]
+    move = parse_token(token)
+    return str(Move.from_face_power(move.face, 4 - move.power))
+
+
 def parse(text: str) -> list[Move]:
     """`"R U' F2"` → `[Move.R, Move.Ui, Move.F2]`；只接受 18 種面轉。"""
     moves = []

@@ -976,6 +976,85 @@ def test_scramble_preview_error_names_token(make_window: Callable[..., MainWindo
     assert window.view.model.facelets() == expected.facelets()
 
 
+def test_scramble_group_error_names_token(make_window: Callable[..., MainWindow]) -> None:
+    """`(R U`：括號沒關上，指出 `(`，3D 維持最後一個合法的預覽。"""
+    window = make_window()
+    window.scramble_edit.setPlainText("R")
+    window.scramble_edit.setPlainText("(R U")
+    assert not window.scramble_message.isHidden()
+    assert "(" in window.scramble_message.text()
+    expected = CubeModel()
+    expected.apply("R")
+    assert window.view.model.facelets() == expected.facelets()
+
+
+def test_scramble_group_live_preview(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U)2")
+    expected = CubeModel()
+    expected.apply_all(["R", "U", "R", "U"])
+    assert window.view.model.facelets() == expected.facelets()
+
+
+# ── 打亂的展開預覽（move-grouping） ────────────────────────────────
+
+
+def test_expansion_shown_for_groups(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U)2 F")
+    assert not window.scramble_expansion.isHidden()
+    assert window.scramble_expansion.text() == "展開（5 步）：R U R U F"
+    assert window.scramble_edit.toPlainText() == "(R U)2 F"
+
+
+def test_expansion_hidden_without_groups(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U)2")
+    window.scramble_edit.setPlainText("R U F")
+    assert window.scramble_expansion.isHidden()
+
+
+def test_expansion_uses_current_notation(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    _select(window.notation_combo, "mine")
+    window.scramble_edit.setPlainText("(Sx)-1")
+    assert window.scramble_expansion.text() == "展開（4 步）：Sxi"
+
+
+def test_expansion_hidden_on_error(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U)2")
+    window.scramble_edit.setPlainText("(R U)2 Q")
+    assert window.scramble_expansion.isHidden()
+    assert not window.scramble_message.isHidden()
+    assert "Q" in window.scramble_message.text()
+
+
+def test_expansion_updates_on_notation_switch(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U R' U')2")
+    _select(window.notation_combo, "mine")
+    assert window.scramble_expansion.text() == "展開（8 步）：Sx Sx"
+
+
+def test_expansion_truncated(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("((R U)10)15")
+    text = window.scramble_expansion.text()
+    prefix = "展開（300 步）："
+    assert text.startswith(prefix)
+    assert text.endswith("…")
+    assert text[len(prefix) : -1].split() == ["R", "U"] * 100
+
+
+def test_notation_switch_keeps_groups(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U)2")
+    _select(window.notation_combo, "mine")
+    _select(window.notation_combo, "standard")
+    assert window.scramble_edit.toPlainText() == "(R U)2"
+
+
 def test_facelet_live_preview(make_window: Callable[..., MainWindow]) -> None:
     """顏色編輯：還沒填完只提示還差幾格；填滿合法狀態即預覽該狀態。
 
@@ -1606,3 +1685,35 @@ def test_choosing_ida_is_kept(make_window: Callable[..., MainWindow]) -> None:
     _select(window.method_combo, "cfop")
     _select(window.method_combo, "optimal")
     assert window.strategy_combo.currentData() == "ida"
+
+
+def _input_gap(window: MainWindow) -> int:
+    """輸入框底部到「隨機打亂」按鈕頂端的距離（不含訊息行時應固定）。"""
+    edit = window.scramble_edit
+    button = window.random_button
+    return button.mapTo(window, QPoint(0, 0)).y() - edit.mapTo(window, QPoint(0, edit.height())).y()
+
+
+def test_input_spacing_stable_after_messages(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """訊息行出現又消失後，輸入區不得殘留多出的高度、把間距撐開。"""
+    window = make_window()
+    window.resize(1200, 900)
+    window.show()
+    qtbot.waitExposed(window)
+    window.scramble_edit.setPlainText("R U")
+    qtbot.wait(10)
+    gap = _input_gap(window)
+
+    window.scramble_edit.setPlainText("(R U R' U')50")  # 很長、會換行的展開預覽
+    qtbot.wait(10)
+    tabs = window.prepare.input_tabs
+    page_layout = tabs.currentWidget().layout()
+    assert tabs.height() <= page_layout.totalHeightForWidth(tabs.width()) + 1
+
+    window.scramble_edit.setPlainText("R U Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q Q")
+    qtbot.wait(10)
+    window.scramble_edit.setPlainText("R U")
+    qtbot.wait(10)
+    assert _input_gap(window) == gap

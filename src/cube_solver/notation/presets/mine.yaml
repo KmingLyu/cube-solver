@@ -4,6 +4,7 @@
 #   - 一對一：A: "R"（輸出時所有 R 都會顯示成 A）
 #   - 一對多：Sx: "R U R' U'"
 #   - 可以包含整顆轉動 x/y/z
+#   - 可以用括號群組與次方：Sx2: "(R U R' U')2"、(R U)-1 = U' R'（規則見 docs/move-grouping.md）
 #   - 對應到寬層轉（r、Rw…）或 M/E/S 的代號：輸出時不使用；出現在打亂中會回報錯誤
 name: mine
 aliases:

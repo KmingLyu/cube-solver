@@ -8,7 +8,12 @@ import pytest
 from cube_solver import api
 from cube_solver.core.cubie import CubieCube
 from cube_solver.core.moves import Move
-from cube_solver.errors import MoveSetError, UnknownTokenError, UnsupportedMoveError
+from cube_solver.errors import (
+    GroupSyntaxError,
+    MoveSetError,
+    UnknownTokenError,
+    UnsupportedMoveError,
+)
 from cube_solver.notation import frame, mapping, standard
 from cube_solver.search.moveset import parse_moveset
 from cube_solver.search.reachability import group_order, is_reachable
@@ -199,3 +204,147 @@ def test_translate_unknown_token() -> None:
 def test_translate_keeps_rotations() -> None:
     """整顆轉動沒有對應代號時保留原樣。"""
     assert mapping.translate("x R U", None, CHINESE) == "x 右上"
+
+
+# ── move-grouping：括號群組與次方 ──────────────────────────────────
+
+
+def _expand(text: str, notes: mapping.Notation | None = None) -> str:
+    return " ".join(mapping.expand_text(text, notes))
+
+
+@pytest.mark.parametrize(
+    ("token", "inverse"),
+    [("R", "R'"), ("R'", "R"), ("R2", "R2"), ("R2'", "R2"), ("x", "x'"), ("y2", "y2"), ("z'", "z")],
+)
+def test_invert_token(token: str, inverse: str) -> None:
+    assert standard.invert_token(token) == inverse
+
+
+def test_invert_token_unsupported() -> None:
+    with pytest.raises(UnsupportedMoveError):
+        standard.invert_token("M")
+
+
+@pytest.mark.parametrize(
+    ("text", "expanded"),
+    [
+        ("(R U)2", "R U R U"),  # 正次方重複
+        ("(R U) F", "R U F"),  # 沒寫次方
+        ("((R U)2 F)2", "R U R U F R U R U F"),  # 巢狀
+        ("R(U)2", "R U U"),  # 括號是 token 分界
+        ("(R)4", "R R R R"),  # 不依狀態化簡
+        ("(R U)-1", "U' R'"),
+        ("(R U)-2", "U' R' U' R'"),
+        ("(R2 U x)-1", "x' U' R2"),
+        ("(R U R' U')'", "U R U' R'"),
+        ("(R U)2'", "U' R' U' R'"),
+        ("", ""),
+    ],
+)
+def test_group_expansion(text: str, expanded: str) -> None:
+    assert _expand(text) == expanded
+
+
+def test_group_with_custom_aliases() -> None:
+    """群組內可用自訂代號與整顆轉動；自訂代號先展開再取逆。"""
+    mine = mapping.load("mine")
+    assert _expand("(Sx y)2", mine) == "R U R' U' y R U R' U' y"
+    assert _expand("(Sx)-1", mine) == "U R U' R'"
+
+
+@pytest.mark.parametrize(
+    ("text", "token"),
+    [
+        ("(R U", "("),
+        ("R U)", ")"),
+        ("()2", "()"),
+        ("(R U)0", "0"),
+        ("(R U)100", "100"),
+        ("(R U)-100", "-100"),
+        ("(R U)2F", "2F"),
+        ("(R U)''", "''"),
+    ],
+)
+def test_group_syntax_errors(text: str, token: str) -> None:
+    with pytest.raises(GroupSyntaxError) as e:
+        mapping.expand_text(text, None)
+    assert e.value.token == token
+
+
+def test_group_too_long_fails_fast() -> None:
+    """展開超過 10,000 步：在產生串列前就報錯。"""
+    start = time.perf_counter()
+    with pytest.raises(GroupSyntaxError) as e:
+        mapping.expand_text("((R U)99)99", None)
+    assert e.value.token == "99"
+    assert time.perf_counter() - start < 1.0
+
+
+def test_detached_power_is_unknown_token() -> None:
+    """`(R U) 2`：次方與括號隔了空白，`2` 是未定義的代號。"""
+    with pytest.raises(UnknownTokenError) as e:
+        mapping.expand_text("(R U) 2", None)
+    assert e.value.token == "2"
+
+
+def test_alias_definition_may_use_groups(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+    (tmp_path / "grp.yaml").write_text(
+        "name: grp\naliases:\n  Sx2: \"(R U R' U')2\"\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(mapping, "PRESET_DIR", tmp_path)
+    notes = mapping.load("grp")
+    assert _expand("Sx2", notes) == "R U R' U' R U R' U'"
+
+
+def _random_sequence(rng: random.Random) -> str:
+    """隨機面轉中插入整顆轉動，回傳以空白分隔的文字。"""
+    tokens = [str(m) for m in random_moves(rng, rng.randint(1, 12))]
+    for _ in range(rng.randint(0, 3)):
+        tokens.insert(rng.randint(0, len(tokens)), rng.choice(frame.ROTATION_TOKENS))
+    return " ".join(tokens)
+
+
+def _state(text: str) -> CubieCube:
+    moves, _ = frame.strip_rotations(mapping.expand_text(text, None))
+    return CubieCube().apply_moves(moves)
+
+
+def test_group_inverse_cancels(rng: random.Random) -> None:
+    """A·A⁻¹ = I：序列接著它的逆序列，方塊回到復原狀態（視角也回到原位）。"""
+    solved = _state("")
+    for _ in range(50):
+        a = _random_sequence(rng)
+        assert _state(f"{a} ({a})-1") == solved
+        _, final = frame.strip_rotations(mapping.expand_text(f"{a} ({a})-1", None))
+        assert final == frame.IDENTITY
+
+
+def test_group_inverse_of_product(rng: random.Random) -> None:
+    """(AB)⁻¹ = B⁻¹A⁻¹。"""
+    for _ in range(50):
+        a, b = _random_sequence(rng), _random_sequence(rng)
+        assert _state(f"({a} {b})-1") == _state(f"({b})-1 ({a})-1")
+
+
+def test_group_inverse_of_power(rng: random.Random) -> None:
+    """(Aⁿ)⁻¹ = (A⁻¹)ⁿ = A⁻ⁿ（展開後的標準序列相同）。"""
+    for _ in range(50):
+        a, n = _random_sequence(rng), rng.randint(1, 5)
+        expected = mapping.expand_text(f"({a})-{n}", None)
+        assert mapping.expand_text(f"(({a}){n})-1", None) == expected
+        assert mapping.expand_text(f"(({a})-1){n}", None) == expected
+
+
+def test_solve_with_group_scramble() -> None:
+    """打亂可用群組：起點是展開後的序列，套用解法後十字完成。"""
+    sol = api.solve("(R U)2 (F)'", "cross")
+    assert sol.scramble_standard == "R U R U F'"
+    cube = CubieCube().apply_moves(standard.parse("R U R U F' " + sol.stages[0].moves_standard))
+    assert all(cube.ep[p] == p and cube.eo[p] == 0 for p in (4, 5, 6, 7))
+
+
+def test_translate_keeps_groups() -> None:
+    custom = mapping.translate("(R U)2 F2 (R)'", None, CHINESE)
+    assert custom == "(右上)2 F2 (右)'"
+    assert mapping.translate(custom, CHINESE, None) == "(R U)2 F2 (R)'"

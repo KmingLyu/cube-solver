@@ -54,7 +54,7 @@ from cube_solver.gui.solution_panel import SolutionPanel
 from cube_solver.gui.solve_bar import SolveBar
 from cube_solver.gui.solve_worker import FunctionThread
 from cube_solver.gui.widgets import PaneSplitter, StepTabs
-from cube_solver.notation import mapping, standard
+from cube_solver.notation import grouping, mapping, standard
 
 PAGE_PREPARE = 0
 PAGE_SOLVE = 1
@@ -69,6 +69,8 @@ RIGHT_MIN_WIDTH = 360
 FACELET_COUNT = 54
 DEFAULT_OPTIMAL_STRATEGY = "kociemba"
 """「最佳解」開啟時預設的策略。"""
+EXPANSION_LIMIT = 200
+"""展開預覽最多顯示幾個 token；次方上限讓展開最長可達 10,000 步，全部列出會塞滿左欄。"""
 
 
 @dataclass(frozen=True)
@@ -243,6 +245,7 @@ class MainWindow(QMainWindow):
         self.display_buttons = prefs.display_buttons
         self.scramble_edit = prep.scramble_edit
         self.scramble_message = prep.scramble_message
+        self.scramble_expansion = prep.scramble_expansion
         self.facelet_editor = prep.facelet_editor
         self.input_tabs = prep.input_tabs
         self.input_switch = prep.input_switch
@@ -694,19 +697,35 @@ class MainWindow(QMainWindow):
             self._view.set_model(model)
 
     def _parse_scramble(self) -> CubeModel | None:
+        """解析打亂；不合法時顯示錯誤，含括號群組時顯示展開預覽（兩者不同時出現）。"""
         message = self.scramble_message
+        text = self.scramble_edit.toPlainText()
         try:
-            tokens = mapping.expand(
-                standard.tokenize(self.scramble_edit.toPlainText()), self._notes()
-            )
+            tree = grouping.parse(text)
+            tokens = mapping.expand_text(text, self._notes())
             model = CubeModel()
             model.apply_all(tokens)
         except CubeSolverError as e:
             message.setText(self._format_error(e))
             message.show()
+            self.scramble_expansion.hide()
             return None
         message.hide()
+        self._show_expansion(tokens if grouping.has_groups(tree) else None)
         return model
+
+    def _show_expansion(self, tokens: list[str] | None) -> None:
+        """展開預覽：用目前的記號收回代號，步數只算面轉；太長時截斷。`None` 代表不顯示。"""
+        if tokens is None:
+            self.scramble_expansion.hide()
+            return
+        labels = mapping.collapse(tokens, self._notes())
+        length = sum(1 for t in tokens if not standard.is_rotation(t))
+        shown = " ".join(labels[:EXPANSION_LIMIT])
+        if len(labels) > EXPANSION_LIMIT:
+            shown += " …"
+        self.scramble_expansion.setText(f"展開（{length} 步）：{shown}")
+        self.scramble_expansion.show()
 
     def load_editor_from_scramble(self) -> None:
         """把目前打亂序列的結果填進顏色編輯；打亂不合法時說明原因、編輯器不變。
@@ -767,6 +786,8 @@ class MainWindow(QMainWindow):
         self._settings.notation = new
         if text:
             self.scramble_edit.setPlainText(converted)
+        # 展開預覽用目前的記號收回代號：文字沒變時也要重新整理
+        self._parse_scramble()
         self._render_stages()
 
     def _select_display(self, mode: str) -> None:
