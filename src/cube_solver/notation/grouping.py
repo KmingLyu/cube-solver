@@ -3,11 +3,11 @@
 語法（規則全文見 docs/move-grouping.md）：
 
 - `( … )` 圈出一段序列，可以巢狀；括號本身也是 token 的分界（`R(U)` 與 `R (U)` 相同）
-- 次方緊接在 `)` 之後：`n` 重複 n 次、`-n` 取逆再重複 n 次、`'` 同 `-1`、`n'` 同 `-n`；
-  不寫等於 1。n 的範圍是 1..99
-- 取逆：展開成標準記號後順序倒過來、每一步取反向
+- 後綴緊接在 `)` 之後，省略時做一次。n 的範圍是 1..99。
+- `n` 重複 n 次，`-n` 倒序取逆後重複 n 次。
+- `'` 保持順序並逐步反向，`n'` 將逐步反向的結果重複 n 次。
 
-這個模組只懂語法與取逆，不認得自訂代號：葉子怎麼展開由呼叫端傳入 `expand_leaf`
+這個模組處理群組語法與展開，不認得自訂代號：葉子怎麼展開由呼叫端傳入 `expand_leaf`
 （見 `mapping.expand_text`），所以不會和 mapping 互相 import。
 展開只改寫符號，不看方塊狀態，`(R)4` 就是四個 `R`。
 """
@@ -26,7 +26,7 @@ MAX_LENGTH = 10_000
 """群組展開後的總長上限，避免 `((R U)99)99` 這種寫法吃光記憶體。"""
 
 # `n`、`n'`、`-n`、`'`
-_POWER_RE = re.compile(r"^(?:(\d+)('?)|-(\d+)|')$")
+_POWER_RE = re.compile(r"\d+'?|-\d+|'")
 # 一段不含空白的文字裡，把括號切成獨立的片段
 _PIECE_RE = re.compile(r"[()]|[^()]+")
 
@@ -52,24 +52,23 @@ class Group:
     power: int
     suffix: str
 
+    @property
+    def flip_directions(self) -> bool:
+        """是否只反轉每一步的方向，保留原順序。"""
+        return self.suffix.endswith("'")
+
 
 Node = Leaf | Group
 Sequence = tuple[Node, ...]
 
 
 def _parse_power(suffix: str) -> int:
-    """次方文字 → 整數；空字串代表 1。"""
+    """撇號只影響方向，省略數字時做一次。"""
     if not suffix:
         return 1
-    m = _POWER_RE.match(suffix)
-    if m is None:
+    if not _POWER_RE.fullmatch(suffix):
         raise GroupSyntaxError(f"次方格式不對：{suffix}（可用 2、-1、' 或 2'）", suffix)
-    if m.group(1) is not None:
-        power = int(m.group(1)) * (-1 if m.group(2) else 1)
-    elif m.group(3) is not None:
-        power = -int(m.group(3))
-    else:
-        power = -1  # 單獨的 `'`
+    power = int(suffix.removesuffix("'") or "1")
     if power == 0:
         raise GroupSyntaxError("次方不能是 0", suffix)
     if abs(power) > MAX_POWER:
@@ -145,7 +144,7 @@ def expand(seq: Sequence, expand_leaf: Callable[[str], list[str]]) -> list[str]:
     Args:
         seq: `parse` 的結果。
         expand_leaf: 把一個原始 token 展開成標準 token（自訂代號在這裡展開）。
-            取逆在展開之後才做，因為代號的逆要先知道它代表什麼轉法。
+            先展開代號，才能對每一步反向或對整段取逆。
 
     Raises:
         GroupSyntaxError: 展開後超過 `MAX_LENGTH`（指出造成超出的次方文字）。
@@ -164,5 +163,7 @@ def expand(seq: Sequence, expand_leaf: Callable[[str], list[str]]) -> list[str]:
             )
         if node.power < 0:
             body = invert(body)
+        elif node.flip_directions:
+            body = [standard.invert_token(token) for token in body]
         result += body * abs(node.power)
     return result

@@ -1717,3 +1717,11 @@ def test_input_spacing_stable_after_messages(
     window.scramble_edit.setPlainText("R U")
     qtbot.wait(10)
     assert _input_gap(window) == gap
+
+
+def test_expansion_direction_and_inverse(make_window: Callable[..., MainWindow]) -> None:
+    window = make_window()
+    window.scramble_edit.setPlainText("(R U)'")
+    assert window.scramble_expansion.text() == "展開（2 步）：R' U'"
+    window.scramble_edit.setPlainText("(R U)-1")
+    assert window.scramble_expansion.text() == "展開（2 步）：U' R'"

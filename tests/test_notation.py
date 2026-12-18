@@ -2,6 +2,7 @@
 
 import random
 import time
+from pathlib import Path
 
 import pytest
 
@@ -237,8 +238,15 @@ def test_invert_token_unsupported() -> None:
         ("(R U)-1", "U' R'"),
         ("(R U)-2", "U' R' U' R'"),
         ("(R2 U x)-1", "x' U' R2"),
-        ("(R U R' U')'", "U R U' R'"),
-        ("(R U)2'", "U' R' U' R'"),
+        ("(R U R' U')-1", "U R U' R'"),
+        ("(R U)'", "R' U'"),
+        ("(R U)2'", "R' U' R' U'"),
+        ("(R U R' U')'", "R' U' R U"),
+        ("(R2' U' x y2 z')'", "R2 U x' y2 z"),
+        ("((R U)')'", "R U"),
+        ("((R U)')-1", "U R"),
+        ("((R U)-1)'", "U R"),
+        ("((R U)-1)-1", "R U"),
         ("", ""),
     ],
 )
@@ -259,6 +267,10 @@ def test_group_with_custom_aliases() -> None:
         ("(R U", "("),
         ("R U)", ")"),
         ("()2", "()"),
+        ("(R U)-1'", "-1'"),
+        ("(R U)0'", "0'"),
+        ("(R U)100'", "100'"),
+        ("((R U)99)99'", "99'"),
         ("(R U)0", "0"),
         ("(R U)100", "100"),
         ("(R U)-100", "-100"),
@@ -348,3 +360,18 @@ def test_translate_keeps_groups() -> None:
     custom = mapping.translate("(R U)2 F2 (R)'", None, CHINESE)
     assert custom == "(右上)2 F2 (右)'"
     assert mapping.translate(custom, CHINESE, None) == "(R U)2 F2 (R)'"
+
+
+def test_translate_direction_inversion() -> None:
+    custom = mapping.translate("(R U)2'", None, CHINESE)
+    assert custom == "(右上)2'"
+    assert _expand(custom, CHINESE) == "R' U' R' U'"
+    assert mapping.translate(custom, CHINESE, None) == "(R U)2'"
+
+
+def test_direction_inversion_in_yaml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "directions.yaml").write_text(
+        'name: directions\naliases:\n  A: "(R U)\'"\n  B: "(R U)-1"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(mapping, "PRESET_DIR", tmp_path)
+    assert _expand("A B", mapping.load("directions")) == "R' U' U' R'"
