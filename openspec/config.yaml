@@ -18,5 +18,6 @@ rules:
     - 每個 Scenario 都要能寫成 pytest，或明確標示為手動驗收
   tasks:
     - 先寫測試（Scenario → pytest）再實作
-    - 最後一組任務固定為：測試（有修改演算法核心時 uv run pytest；只改介面、文件、打包或資料檔時 uv run pytest -m "not slow"）、uv run ruff check .、更新 README.md、openspec validate --all --strict
+    - 最後一組任務依序為測試、uv run ruff check .、更新 README.md、openspec validate --all --strict
+    - 依 openspec/specs/architecture/spec.md「可測試」白名單，按實際改動選擇測試並在 tasks 記錄理由和結果。預設只跑 uv run pytest -m "not slow"。只有命中任一項才跑完整的 uv run pytest，混合變更也適用。白名單包括方塊底層運算、搜尋演算法、求解引擎、搜尋資料表、解法定義、求解流程與運算邏輯、影響上述行為的執行期依賴及慢測試本身的變更。
     - 不得修改或刪除已通過的測試；若需求移除導致測試失去對象，在 tasks 中寫明改寫成哪些等價測試

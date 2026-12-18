@@ -78,11 +78,13 @@ uv sync                             # 安裝 Python 3.12 與套件
 uv run cube-solver                  # 開啟桌面程式（第一次會建表）
 uv run cube-solver build-tables     # 只建表，不開視窗
 uv run cube-solver --self-test      # 不開視窗，求解固定打亂並驗證、確認介面可載入（結束碼 0 = 成功）
-uv run pytest                       # 全部測試（含里程碑驗收，約數分鐘）
-uv run pytest -m "not slow"         # 略過大量隨機的驗收測試（約 1 分鐘；只改介面的 change 用這個）
+uv run pytest -m "not slow"         # 預設快速測試，略過慢速演算法驗收
+uv run pytest                       # 完整測試，包含慢速演算法驗收
 uv run ruff check                   # lint
 uv run ruff format                  # 格式化
 ```
+
+每個 change 預設只跑快速測試。只有實際改動命中 [完整測試白名單](openspec/specs/architecture/spec.md#requirement-可測試) 才跑完整測試。只改記號解析或代號顯示用快速測試，若同時改了求解視角換算、解法階段或搜尋策略，就跑完整測試。兩種模式都要通過 `uv run ruff check .` 和 `openspec validate --all --strict`。
 
 介面測試用 pytest-qt，以 `QT_QPA_PLATFORM=offscreen` 執行，不會跳出視窗。
 

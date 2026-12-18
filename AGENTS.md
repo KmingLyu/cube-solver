@@ -12,10 +12,17 @@
 - 每個 change：
   1. `/opsx:propose <名稱>` 產生 proposal、design、tasks 與差異規格（`ADDED` / `MODIFIED` / `REMOVED Requirements`），給使用者確認後才實作
   2. `/opsx:apply` 實作：先寫測試（Scenario → pytest），再寫程式
-  3. 測試與 `ruff check` 全綠才算完成：有修改演算法核心（`src/cube_solver/` 中 `gui/` 與 `__main__.py` 以外的程式碼，或 `methods/presets/*.yaml`）的 change 跑完整的 `uv run pytest`（約 18 分鐘）；只改介面、文件、打包或資料檔的介面類 change 只跑 `uv run pytest -m "not slow"`
+  3. 依下方「測試範圍」選擇測試指令，在 tasks 記錄原因和結果。測試及 `uv run ruff check .` 都要通過。
   4. 更新 `README.md`（必要時也更新 `docs/architecture.md`）
   5. `/opsx:archive` 把差異併回 `openspec/specs/`，並確認 `openspec validate --all --strict` 通過
   6. 一個 change 一個 commit，訊息開頭寫 change 名稱，例如 `desktop-app: PySide6 介面`
+
+## 測試範圍
+
+預設只跑 `uv run pytest -m "not slow"`。依實際改動對照 [architecture 的「可測試」白名單](openspec/specs/architecture/spec.md#requirement-可測試)，只有命中任一項才跑 `uv run pytest`，混合變更也適用。
+
+- 完整測試涵蓋方塊底層運算、搜尋演算法、求解引擎、搜尋資料表、解法定義、求解流程與運算邏輯，以及影響上述行為的執行期依賴或慢測試本身的變更。
+- 只改群組語法、代號對照、介面、文件、打包或一般測試時跑快速測試。同一檔案中，改代號查詢跑快速測試，改求解視角換算或搜尋策略跑完整測試。
 
 ## 程式風格
 
@@ -44,8 +51,8 @@
 uv run cube-solver                # 開啟桌面程式（建表 → 主視窗）
 uv run cube-solver build-tables   # 只建表
 uv run cube-solver --self-test    # 不開視窗的自我測試
-uv run pytest                     # 全部測試（約 18 分鐘；介面測試用 offscreen，不跳視窗）
-uv run pytest -m "not slow"       # 略過演算法驗收測試（介面類 change 用這個）
+uv run pytest                     # 完整測試（命中白名單時執行）
+uv run pytest -m "not slow"       # 預設快速測試
 uv run ruff check .               # lint
 bash packaging/build_macos.sh     # Mac 打包（.app、.dmg）
 openspec list               # 進行中的 change
