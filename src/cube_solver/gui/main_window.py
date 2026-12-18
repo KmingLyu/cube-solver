@@ -204,7 +204,9 @@ class MainWindow(QMainWindow):
         self.reset_view_button.setParent(self.view)
         self.view.installEventFilter(self)
         right = QWidget()
-        right.setMinimumWidth(RIGHT_MIN_WIDTH)
+        # 右欄至少要放得下整條播放列（含左右邊距），否則步數會被截斷、和速度擠在一起
+        playback_width = self.playback.minimumSizeHint().width() + theme.SPACE_MD + theme.SPACE_LG
+        right.setMinimumWidth(max(RIGHT_MIN_WIDTH, playback_width))
         col = QVBoxLayout(right)
         col.setContentsMargins(theme.SPACE_MD, theme.SPACE_LG, theme.SPACE_LG, theme.SPACE_LG)
         col.setSpacing(theme.SPACE_MD)

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QGroupBox,
+    QLabel,
     QLineEdit,
     QPlainTextEdit,
     QWidget,
@@ -33,6 +34,7 @@ from cube_solver.gui.main_window import (
     PAGE_SOLVE,
     MainWindow,
 )
+from cube_solver.gui.prepare_page import PreparePage
 from cube_solver.gui.settings import UiSettings
 from cube_solver.gui.widgets import PaneSplitter
 from cube_solver.notation import mapping
@@ -1725,3 +1727,168 @@ def test_expansion_direction_and_inverse(make_window: Callable[..., MainWindow])
     assert window.scramble_expansion.text() == "展開（2 步）：R' U'"
     window.scramble_edit.setPlainText("(R U)-1")
     assert window.scramble_expansion.text() == "展開（2 步）：U' R'"
+
+
+# ══ prepare-ui-polish：打亂輸入區的版面、訊息可選取、對比、播放列 ══════════
+
+
+def _rect_in(window: MainWindow, widget: QWidget) -> tuple[int, int, int, int]:
+    """元件在主視窗座標中的 (左, 上, 右, 下)。"""
+    top_left = widget.mapTo(window, QPoint(0, 0))
+    return top_left.x(), top_left.y(), top_left.x() + widget.width(), top_left.y() + widget.height()
+
+
+def _shown_window(qtbot: QtBot, make_window: Callable[..., MainWindow], width: int) -> MainWindow:
+    window = make_window()
+    window.resize(width, 760)
+    _show(qtbot, window)
+    window.scramble_edit.setPlainText("R U")
+    qtbot.wait(10)
+    return window
+
+
+@pytest.mark.usefixtures("themed")
+def test_error_keeps_input_width(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """出現錯誤訊息時，打亂欄位與錯誤訊息都維持沒有訊息時的寬度。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    width = window.scramble_edit.width()
+    window.scramble_edit.setPlainText("(R U")
+    qtbot.wait(10)
+    assert window.scramble_message.isVisible()
+    assert window.scramble_edit.width() == width
+    assert window.scramble_message.width() == width
+
+
+@pytest.mark.usefixtures("themed")
+def test_wrapped_expansion_does_not_overlap(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """換行的展開預覽排在打亂欄位下方，寬度和打亂欄位一樣。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    window.splitter.setSizes([360, 740])  # 左欄窄一點，展開預覽一定會換行
+    qtbot.wait(10)
+    width = window.scramble_edit.width()
+    window.scramble_edit.setPlainText("B2 R2 B2 D U F2 R2 F2 D L2 D' U2 L D' F L B2 F2 R F (U)6")
+    qtbot.wait(10)
+    expansion = window.scramble_expansion
+    assert expansion.isVisible()
+    assert expansion.height() > expansion.fontMetrics().height() * 1.5  # 確實換行
+    assert _rect_in(window, expansion)[1] >= _rect_in(window, window.scramble_edit)[3]
+    assert window.scramble_edit.width() == width
+    assert expansion.width() == width
+
+
+@pytest.mark.usefixtures("themed")
+def test_gap_stable_when_messages_switch(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """展開預覽與錯誤訊息互換時，「隨機打亂」到「下一步」的間距不變。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    gaps = []
+    for text in ["R U", "(R U)2", "R Q", "(R U", "R U"]:
+        window.scramble_edit.setPlainText(text)
+        qtbot.wait(10)
+        gaps.append(
+            _rect_in(window, window.next_page_button)[1] - _rect_in(window, window.random_button)[3]
+        )
+    assert len(set(gaps)) == 1, gaps
+
+
+def _select_all_and_copy(qtbot: QtBot, label: QWidget) -> str:
+    QApplication.clipboard().clear()
+    qtbot.mouseClick(label, Qt.MouseButton.LeftButton, pos=QPoint(2, label.height() // 2))
+    qtbot.keySequence(label, QKeySequence.StandardKey.SelectAll)
+    qtbot.keySequence(label, QKeySequence.StandardKey.Copy)
+    return QApplication.clipboard().text()
+
+
+def test_copy_expansion(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """點選展開預覽後全選、複製，剪貼簿是完整的展開文字。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    window.scramble_edit.setPlainText("(R U)2")
+    qtbot.wait(10)
+    assert _select_all_and_copy(qtbot, window.scramble_expansion) == "展開（4 步）：R U R U"
+
+
+def test_copy_error_message(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """點選錯誤訊息後全選、複製，剪貼簿是錯誤全文。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    window.scramble_edit.setPlainText("R Q")
+    qtbot.wait(10)
+    copied = _select_all_and_copy(qtbot, window.scramble_message)
+    assert copied == window.scramble_message.text()
+    assert "Q" in copied
+
+
+def test_messages_read_only_and_keys_inert(
+    qtbot: QtBot, make_window: Callable[..., MainWindow]
+) -> None:
+    """訊息取得焦點後打字或按 ←：訊息與打亂欄位都不變。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    for text, label in [("(R U)2", window.scramble_expansion), ("R Q", window.scramble_message)]:
+        window.scramble_edit.setPlainText(text)
+        qtbot.wait(10)
+        before = label.text()
+        qtbot.mouseClick(label, Qt.MouseButton.LeftButton, pos=QPoint(2, label.height() // 2))
+        assert label.hasFocus()
+        qtbot.keyClicks(label, "abc")
+        qtbot.keyClick(label, Qt.Key.Key_Left)
+        assert label.text() == before
+        assert window.scramble_edit.toPlainText() == text
+
+
+@pytest.mark.usefixtures("qapp")
+def test_expansion_contrast() -> None:
+    """展開預覽的文字色在淺色與深色模式下，對左欄背景的對比都至少 4.5:1。"""
+
+    def luminance(color: str) -> float:
+        channels = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    def contrast(a: str, b: str) -> float:
+        high, low = sorted([luminance(a), luminance(b)], reverse=True)
+        return (high + 0.05) / (low + 0.05)
+
+    page = PreparePage()  # 保留參照，否則標籤會隨頁面被回收
+    role = page.scramble_expansion.property("role")
+    for scheme_ in (Qt.ColorScheme.Light, Qt.ColorScheme.Dark):
+        tokens = theme.tokens_for(scheme_)
+        sheet = theme.stylesheet(tokens)
+        match = re.search(rf'QLabel\[role="{role}"\] {{ color: (#[0-9a-fA-F]{{6}})', sheet)
+        assert match, role
+        for background in (tokens.canvas, tokens.sidebar):
+            assert contrast(match.group(1), background) >= 4.5, (scheme_, background)
+
+
+@pytest.mark.usefixtures("themed")
+def test_playback_fits_min_width(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """右欄縮到最小寬度時，播放列的元件完整顯示、彼此不重疊。"""
+    window = make_window()
+    window.resize(1100, 760)
+    _show(qtbot, window)
+    _solve(qtbot, window, "R U F' D2 L B'", "cfop")
+    window.splitter.setSizes([10_000, 0])  # 右欄不能收起，會停在最小寬度
+    qtbot.wait(10)
+    playback = window.playback
+    window.step_label.setText("999 / 999")
+    qtbot.wait(10)
+    label = window.step_label
+    assert label.width() >= label.fontMetrics().horizontalAdvance("999 / 999")
+    speed_caption = next(w for w in playback.findChildren(QLabel) if w.text() == "速度")
+    widgets = [
+        playback.start_button,
+        playback.prev_button,
+        playback.play_button,
+        playback.next_button,
+        playback.end_button,
+        label,
+        speed_caption,
+        playback.speed_slider,
+        playback.speed_label,
+    ]
+    spans = [(w.mapTo(playback, QPoint(0, 0)).x(), w.width()) for w in widgets]
+    for left, width in spans:
+        assert left >= 0 and left + width <= playback.width()
+    for (left_a, width_a), (left_b, _) in zip(spans, spans[1:], strict=False):
+        assert left_a + width_a <= left_b

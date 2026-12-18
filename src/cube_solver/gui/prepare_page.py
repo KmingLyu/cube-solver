@@ -9,6 +9,7 @@ from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QLabel,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -25,6 +26,23 @@ INPUT_LABELS = ["打亂序列", "顏色編輯"]
 
 QWIDGETSIZE_MAX = (1 << 24) - 1
 """Qt 的「沒有上限」高度（C++ 的 QWIDGETSIZE_MAX；PySide6 沒有匯出這個常數）。"""
+
+
+def _message_label(role: str) -> QLabel:
+    """打亂欄位下方的訊息行：會換行、預設隱藏，可以用滑鼠或鍵盤選取並複製（唯讀）。
+
+    焦點用 ClickFocus：點了才取得焦點（之後 ⌘A／⌘C 才有作用），
+    但不加入 Tab 順序，免得 Tab 在訊息之間跳來跳去。
+    """
+    label = role_label("", role)
+    label.setWordWrap(True)
+    label.setTextInteractionFlags(
+        Qt.TextInteractionFlag.TextSelectableByMouse
+        | Qt.TextInteractionFlag.TextSelectableByKeyboard
+    )
+    label.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+    label.hide()
+    return label
 
 
 def _column() -> tuple[QWidget, QVBoxLayout]:
@@ -46,16 +64,10 @@ class PreparePage(QWidget):
         self.scramble_edit = QPlainTextEdit()
         self.scramble_edit.setPlaceholderText("R U R' F2 D")
         self.scramble_edit.setFixedHeight(96)
-        self.scramble_message = role_label("", "error")
-        self.scramble_message.setWordWrap(True)
-        self.scramble_message.hide()
-        # 含括號群組時顯示展開結果（唯讀，可選取複製）；和錯誤訊息同一位置，兩者不同時出現
-        self.scramble_expansion = role_label("", "muted")
-        self.scramble_expansion.setWordWrap(True)
-        self.scramble_expansion.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        self.scramble_expansion.hide()
+        self.scramble_message = _message_label("error")
+        # 含括號群組時顯示展開結果（唯讀，可選取複製）；和錯誤訊息同一位置，兩者不同時出現。
+        # 用次要文字色（caption）而不是更淡的 muted：這是使用者會讀、會複製的內容，對比要夠
+        self.scramble_expansion = _message_label("caption")
         # 這兩行訊息會依輸入出現／消失、高度跟著變：要讓堆疊重新取高度，
         # 否則多出的空間會被攤進元件之間
         self.scramble_message.installEventFilter(self)
@@ -120,6 +132,10 @@ class PreparePage(QWidget):
         QStackedWidget 預設用最高那一頁的大小：顏色編輯比打亂序列高很多，切回打亂序列時
         多出來的高度會被攤到元件之間，「下一步」也會被推得離輸入很遠。
         把沒顯示的頁設成 Ignored，它就不再參與大小計算。
+
+        這裡只通知版面「大小提示變了」（updateGeometry），不呼叫 adjustSize()：
+        adjustSize() 會把頁面縮成建議寬度（約 256px），而堆疊本身大小沒變、不會重新排版，
+        頁面就一直停在窄的寬度，換行的訊息還會因此和輸入框重疊。
         """
         for i in range(self.input_tabs.count()):
             page = self.input_tabs.widget(i)
@@ -127,8 +143,7 @@ class PreparePage(QWidget):
                 continue
             policy = QSizePolicy.Policy.Preferred if i == index else QSizePolicy.Policy.Ignored
             page.setSizePolicy(policy, policy)
-            page.adjustSize()
-        self.input_tabs.adjustSize()
+            page.updateGeometry()
         self._cap_height()
         self.input_tabs.updateGeometry()
 
@@ -142,12 +157,19 @@ class PreparePage(QWidget):
 
         會換行的訊息文字，大小提示是用很窄的寬度估的（行數多、很高）；QStackedWidget
         又不會依寬度換算高度，於是整頁被撐高。這裡用實際寬度算出高度，當成上限。
-        寬度取整個左欄（堆疊左右沒有邊距，和左欄一樣寬）；不用堆疊自己的寬度，
-        因為 `adjustSize()` 剛把它縮成提示寬度，還不是實際寬度。
+        寬度取整個左欄（堆疊左右沒有邊距，和左欄一樣寬）；堆疊自己的寬度在第一次排版前
+        還不是實際寬度。
         """
         page = self.input_tabs.currentWidget()
         layout = page.layout() if page is not None else None
-        if layout is None or not layout.hasHeightForWidth():
+        if layout is None:
+            self.input_tabs.setMaximumHeight(QWIDGETSIZE_MAX)
+            return
+        # 訊息行剛顯示或隱藏時，版面還留著舊的快取：先讓它失效再判斷與計算，
+        # 否則從展開預覽換成錯誤訊息後，算出的高度會多出一行、把間距撐開。
+        # 兩行訊息都隱藏時版面不再依寬度換算高度，這時不設上限。
+        layout.invalidate()
+        if not layout.hasHeightForWidth():
             self.input_tabs.setMaximumHeight(QWIDGETSIZE_MAX)
             return
         self.input_tabs.setMaximumHeight(layout.totalHeightForWidth(self.width()))
