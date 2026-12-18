@@ -287,6 +287,20 @@ def section_label(text: str) -> QLabel:
     return label
 
 
+class SelectAllLabel(QLabel):
+    """點一下就全選的唯讀文字標籤（方便整段複製）。
+
+    放開滑鼠時如果沒有選取任何文字，代表這是單純的點擊而不是拖曳，就全選；
+    拖曳選取一段時已經有選取，保留使用者選的範圍。要搭配 TextSelectableByMouse 使用。
+    """
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802  # Qt 的命名
+        """先交給 QLabel 處理選取，沒選到東西才全選。"""
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and not self.hasSelectedText():
+            self.setSelection(0, len(self.text()))
+
+
 def role_label(text: str, role: str) -> QLabel:
     """套用某個文字 role（caption、muted、error、warning、hero、title）的標籤。"""
     label = QLabel(text)

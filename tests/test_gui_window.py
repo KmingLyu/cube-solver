@@ -1001,11 +1001,16 @@ def test_scramble_group_live_preview(make_window: Callable[..., MainWindow]) -> 
 # ── 打亂的展開預覽（move-grouping） ────────────────────────────────
 
 
+def _expansion(window: MainWindow) -> tuple[str, str]:
+    """展開預覽的（標題, 轉法）兩行文字。"""
+    return window.scramble_expansion_title.text(), window.scramble_expansion_moves.text()
+
+
 def test_expansion_shown_for_groups(make_window: Callable[..., MainWindow]) -> None:
     window = make_window()
     window.scramble_edit.setPlainText("(R U)2 F")
     assert not window.scramble_expansion.isHidden()
-    assert window.scramble_expansion.text() == "展開（5 步）：R U R U F"
+    assert _expansion(window) == ("展開（5 步）", "R U R U F")
     assert window.scramble_edit.toPlainText() == "(R U)2 F"
 
 
@@ -1020,7 +1025,7 @@ def test_expansion_uses_current_notation(make_window: Callable[..., MainWindow])
     window = make_window()
     _select(window.notation_combo, "mine")
     window.scramble_edit.setPlainText("(Sx)-1")
-    assert window.scramble_expansion.text() == "展開（4 步）：Sxi"
+    assert _expansion(window) == ("展開（4 步）", "Sxi")
 
 
 def test_expansion_hidden_on_error(make_window: Callable[..., MainWindow]) -> None:
@@ -1036,17 +1041,16 @@ def test_expansion_updates_on_notation_switch(make_window: Callable[..., MainWin
     window = make_window()
     window.scramble_edit.setPlainText("(R U R' U')2")
     _select(window.notation_combo, "mine")
-    assert window.scramble_expansion.text() == "展開（8 步）：Sx Sx"
+    assert _expansion(window) == ("展開（8 步）", "Sx Sx")
 
 
 def test_expansion_truncated(make_window: Callable[..., MainWindow]) -> None:
     window = make_window()
     window.scramble_edit.setPlainText("((R U)10)15")
-    text = window.scramble_expansion.text()
-    prefix = "展開（300 步）："
-    assert text.startswith(prefix)
-    assert text.endswith("…")
-    assert text[len(prefix) : -1].split() == ["R", "U"] * 100
+    title, moves = _expansion(window)
+    assert title == "展開（300 步）"
+    assert moves.endswith("…")
+    assert moves[:-1].split() == ["R", "U"] * 100
 
 
 def test_notation_switch_keeps_groups(make_window: Callable[..., MainWindow]) -> None:
@@ -1724,9 +1728,9 @@ def test_input_spacing_stable_after_messages(
 def test_expansion_direction_and_inverse(make_window: Callable[..., MainWindow]) -> None:
     window = make_window()
     window.scramble_edit.setPlainText("(R U)'")
-    assert window.scramble_expansion.text() == "展開（2 步）：R' U'"
+    assert _expansion(window) == ("展開（2 步）", "R' U'")
     window.scramble_edit.setPlainText("(R U)-1")
-    assert window.scramble_expansion.text() == "展開（2 步）：U' R'"
+    assert _expansion(window) == ("展開（2 步）", "U' R'")
 
 
 # ══ prepare-ui-polish：打亂輸入區的版面、訊息可選取、對比、播放列 ══════════
@@ -1770,7 +1774,7 @@ def test_wrapped_expansion_does_not_overlap(
     width = window.scramble_edit.width()
     window.scramble_edit.setPlainText("B2 R2 B2 D U F2 R2 F2 D L2 D' U2 L D' F L B2 F2 R F (U)6")
     qtbot.wait(10)
-    expansion = window.scramble_expansion
+    expansion = window.scramble_expansion_moves
     assert expansion.isVisible()
     assert expansion.height() > expansion.fontMetrics().height() * 1.5  # 確實換行
     assert _rect_in(window, expansion)[1] >= _rect_in(window, window.scramble_edit)[3]
@@ -1807,7 +1811,7 @@ def test_copy_expansion(qtbot: QtBot, make_window: Callable[..., MainWindow]) ->
     window = _shown_window(qtbot, make_window, 1100)
     window.scramble_edit.setPlainText("(R U)2")
     qtbot.wait(10)
-    assert _select_all_and_copy(qtbot, window.scramble_expansion) == "展開（4 步）：R U R U"
+    assert _select_all_and_copy(qtbot, window.scramble_expansion_moves) == "R U R U"
 
 
 def test_copy_error_message(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
@@ -1825,7 +1829,10 @@ def test_messages_read_only_and_keys_inert(
 ) -> None:
     """訊息取得焦點後打字或按 ←：訊息與打亂欄位都不變。"""
     window = _shown_window(qtbot, make_window, 1100)
-    for text, label in [("(R U)2", window.scramble_expansion), ("R Q", window.scramble_message)]:
+    for text, label in [
+        ("(R U)2", window.scramble_expansion_moves),
+        ("R Q", window.scramble_message),
+    ]:
         window.scramble_edit.setPlainText(text)
         qtbot.wait(10)
         before = label.text()
@@ -1851,14 +1858,18 @@ def test_expansion_contrast() -> None:
         return (high + 0.05) / (low + 0.05)
 
     page = PreparePage()  # 保留參照，否則標籤會隨頁面被回收
-    role = page.scramble_expansion.property("role")
+    roles = {
+        page.scramble_expansion_title.property("role"),
+        page.scramble_expansion_moves.property("role"),
+    }
     for scheme_ in (Qt.ColorScheme.Light, Qt.ColorScheme.Dark):
         tokens = theme.tokens_for(scheme_)
         sheet = theme.stylesheet(tokens)
-        match = re.search(rf'QLabel\[role="{role}"\] {{ color: (#[0-9a-fA-F]{{6}})', sheet)
-        assert match, role
-        for background in (tokens.canvas, tokens.sidebar):
-            assert contrast(match.group(1), background) >= 4.5, (scheme_, background)
+        for role in roles:
+            match = re.search(rf'QLabel\[role="{role}"\] {{ color: (#[0-9a-fA-F]{{6}})', sheet)
+            assert match, role
+            for background in (tokens.canvas, tokens.sidebar):
+                assert contrast(match.group(1), background) >= 4.5, (scheme_, role, background)
 
 
 @pytest.mark.usefixtures("themed")
@@ -1892,3 +1903,34 @@ def test_playback_fits_min_width(qtbot: QtBot, make_window: Callable[..., MainWi
         assert left >= 0 and left + width <= playback.width()
     for (left_a, width_a), (left_b, _) in zip(spans, spans[1:], strict=False):
         assert left_a + width_a <= left_b
+
+
+# ══ scramble-preview-copy：展開預覽的標題與轉法分開 ═══════════════════════
+
+
+def test_click_selects_all_moves(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """在轉法那一行點一下（不拖曳），選取整段轉法。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    window.scramble_edit.setPlainText("(R U)2")
+    qtbot.wait(10)
+    moves = window.scramble_expansion_moves
+    qtbot.mouseClick(moves, Qt.MouseButton.LeftButton, pos=QPoint(2, moves.height() // 2))
+    assert moves.selectedText() == "R U R U"
+
+
+def test_drag_selects_part_of_moves(qtbot: QtBot, make_window: Callable[..., MainWindow]) -> None:
+    """從第一個字拖曳到中間，只選取拖曳經過的部分。"""
+    window = _shown_window(qtbot, make_window, 1100)
+    window.scramble_edit.setPlainText("(R U)2")
+    qtbot.wait(10)
+    moves = window.scramble_expansion_moves
+    y = moves.height() // 2
+    middle = moves.fontMetrics().horizontalAdvance("R U")
+    qtbot.mousePress(moves, Qt.MouseButton.LeftButton, pos=QPoint(1, y))
+    qtbot.mouseMove(moves, QPoint(middle // 2, y))
+    qtbot.mouseMove(moves, QPoint(middle, y))
+    qtbot.mouseRelease(moves, Qt.MouseButton.LeftButton, pos=QPoint(middle, y))
+    selected = moves.selectedText()
+    assert selected, "拖曳應該選到文字"
+    assert selected != "R U R U"
+    assert "R U R U".startswith(selected)

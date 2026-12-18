@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from cube_solver.gui import theme
 from cube_solver.gui.facelet_editor import FaceletEditor
-from cube_solver.gui.widgets import SegmentedControl, role_label, section_label
+from cube_solver.gui.widgets import SegmentedControl, SelectAllLabel, role_label, section_label
 
 INPUT_LABELS = ["打亂序列", "顏色編輯"]
 
@@ -28,20 +28,23 @@ QWIDGETSIZE_MAX = (1 << 24) - 1
 """Qt 的「沒有上限」高度（C++ 的 QWIDGETSIZE_MAX；PySide6 沒有匯出這個常數）。"""
 
 
-def _message_label(role: str) -> QLabel:
-    """打亂欄位下方的訊息行：會換行、預設隱藏，可以用滑鼠或鍵盤選取並複製（唯讀）。
+def _message_label(role: str, label: QLabel | None = None) -> QLabel:
+    """打亂欄位下方的訊息行：會換行，可以用滑鼠或鍵盤選取並複製（唯讀）。
+
+    `label` 省略時建立一般的 QLabel；也可以傳入子類別（例如點一下就全選的 SelectAllLabel）。
 
     焦點用 ClickFocus：點了才取得焦點（之後 ⌘A／⌘C 才有作用），
     但不加入 Tab 順序，免得 Tab 在訊息之間跳來跳去。
     """
-    label = role_label("", role)
+    if label is None:
+        label = QLabel()
+    label.setProperty("role", role)
     label.setWordWrap(True)
     label.setTextInteractionFlags(
         Qt.TextInteractionFlag.TextSelectableByMouse
         | Qt.TextInteractionFlag.TextSelectableByKeyboard
     )
     label.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-    label.hide()
     return label
 
 
@@ -65,20 +68,34 @@ class PreparePage(QWidget):
         self.scramble_edit.setPlaceholderText("R U R' F2 D")
         self.scramble_edit.setFixedHeight(96)
         self.scramble_message = _message_label("error")
-        # 含括號群組時顯示展開結果（唯讀，可選取複製）；和錯誤訊息同一位置，兩者不同時出現。
+        self.scramble_message.hide()
+        # 含括號群組時顯示展開預覽；和錯誤訊息同一位置，兩者不同時出現。
+        # 標題「展開（N 步）」和轉法分成兩行：複製時只拿到轉法，不必再刪前綴。
         # 用次要文字色（caption）而不是更淡的 muted：這是使用者會讀、會複製的內容，對比要夠
-        self.scramble_expansion = _message_label("caption")
-        # 這兩行訊息會依輸入出現／消失、高度跟著變：要讓堆疊重新取高度，
-        # 否則多出的空間會被攤進元件之間
-        self.scramble_message.installEventFilter(self)
-        self.scramble_expansion.installEventFilter(self)
+        self.scramble_expansion_title = role_label("", "caption")
+        self.scramble_expansion_moves = _message_label("caption", SelectAllLabel())
+        self.scramble_expansion = QWidget()
+        """展開預覽的容器（標題＋轉法）；顯示與隱藏都對它操作。"""
+        expansion_col = QVBoxLayout(self.scramble_expansion)
+        expansion_col.setContentsMargins(0, 0, 0, 0)
+        expansion_col.setSpacing(theme.SPACE_XS)  # 兩行貼近，看得出是同一組
+        expansion_col.addWidget(self.scramble_expansion_title)
+        expansion_col.addWidget(self.scramble_expansion_moves)
+        self.scramble_expansion.hide()
+        # 這些訊息會依輸入出現／消失、高度跟著變：要讓堆疊重新取高度，
+        # 否則多出的空間會被攤進元件之間。轉法換行時是轉法標籤在變大小，所以也要監看
+        for watched in (
+            self.scramble_message,
+            self.scramble_expansion,
+            self.scramble_expansion_moves,
+        ):
+            watched.installEventFilter(self)
         self.random_button = QPushButton("隨機打亂")
         scramble_page, col = _column()
         col.addWidget(section_label("打亂序列"))
         col.addWidget(self.scramble_edit)
         col.addWidget(self.scramble_message)
         col.addWidget(self.scramble_expansion)
-        col.addWidget(role_label("可用自訂代號，也可以包含整顆轉動 x、y、z。", "caption"))
         col.addSpacing(theme.SPACE_SM)
         row = QHBoxLayout()
         row.addWidget(self.random_button)

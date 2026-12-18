@@ -248,6 +248,8 @@ class MainWindow(QMainWindow):
         self.scramble_edit = prep.scramble_edit
         self.scramble_message = prep.scramble_message
         self.scramble_expansion = prep.scramble_expansion
+        self.scramble_expansion_title = prep.scramble_expansion_title
+        self.scramble_expansion_moves = prep.scramble_expansion_moves
         self.facelet_editor = prep.facelet_editor
         self.input_tabs = prep.input_tabs
         self.input_switch = prep.input_switch
@@ -726,7 +728,8 @@ class MainWindow(QMainWindow):
         shown = " ".join(labels[:EXPANSION_LIMIT])
         if len(labels) > EXPANSION_LIMIT:
             shown += " …"
-        self.scramble_expansion.setText(f"展開（{length} 步）：{shown}")
+        self.scramble_expansion_title.setText(f"展開（{length} 步）")
+        self.scramble_expansion_moves.setText(shown)
         self.scramble_expansion.show()
 
     def load_editor_from_scramble(self) -> None:
